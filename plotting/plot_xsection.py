@@ -785,7 +785,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
-                 xi_diff_lim=0.05):
+                 xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
     if div_gap is not None:
         DIV_GAP = div_gap
@@ -930,7 +930,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     # colorbar(ax=...) used to shrink panels by different amounts).
     strip_h = _strip_height_in(_GEO)
     L_in, R_in = 0.75, 1.05             # ylabel+ticks | gap+colorbar+its labels
-    T_in = 0.55 + 0.30 + strip_h        # suptitle + panel title + geology strips
+    T_in = (0.0 if no_title else 0.55) + 0.30 + strip_h  # suptitle + panel title + geology strips
     B_in, G_in = 0.65, 0.42             # xticks+xlabel | between panels (titles)
     fig_w = L_in + panel_w_in + R_in
     fig_h = T_in + nrow * panel_h_in + (nrow - 1) * G_in + B_in
@@ -944,9 +944,10 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                                  sharex=axes[0] if axes else None))
     for ax in axes[:-1]:
         ax.tick_params(labelbottom=False)
-    fig.suptitle(f'{label}:  ({lat1:.1f}°,{lon1:.1f}°) -> ({lat2:.1f}°,{lon2:.1f}°)   '
-                 f'[{xmax:.0f} km, VE {vexag:.1f}x]', fontsize=11, fontweight='bold',
-                 y=1.0 - 0.12 / fig_h, va='top')
+    if not no_title:
+        fig.suptitle(f'{label}:  ({lat1:.1f}°,{lon1:.1f}°) -> ({lat2:.1f}°,{lon2:.1f}°)   '
+                     f'[{xmax:.0f} km, VE {vexag:.1f}x]', fontsize=11, fontweight='bold',
+                     y=1.0 - 0.12 / fig_h, va='top')
     print(f"  Panels {panel_w_in:.2f} x {panel_h_in:.2f} in  ->  VE {vexag:.2f}x")
 
     def _pcolor(ax, data, cmap, vmin, vmax, clabel, extend='both', title=''):
@@ -1683,6 +1684,8 @@ def main():
                     help='Vp/Vs colour range for --vpvs-track (default 1.68 1.86; ends saturate)')
     ap.add_argument('--vpvs-max-dist', type=float, default=0.8,
                     help='blank the Vp/Vs bar where no station is within this many degrees (default 0.8)')
+    ap.add_argument('--no-title', action='store_true',
+                    help='drop the per-section suptitle header and reclaim its white space')
     ap.add_argument('--vpvs-cmap', default='gmt_polar_r', metavar='NAME',
                     help='colormap for the --vpvs-track bar (default gmt_polar_r = GMT polar reversed, '
                          "red low -> white -> blue high, so blue = high value); discretised to --ncolors. "
@@ -1836,7 +1839,7 @@ def main():
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
-              xi_diff_lim=args.xi_diff_lim,
+              xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
               panels=([p for p in args.panels.split(',') if p.strip()] if args.panels else None))
 
     # --- Assemble the section list (ginput / load / sections / start-end) ---

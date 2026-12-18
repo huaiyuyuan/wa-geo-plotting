@@ -34,6 +34,15 @@ export XI4=$A/v3c/Fvs.v3c.ccpmoho.iter.4.ZT.npz            # final xi (ZT)
 export COMB=$A/v3c/v2v3comb/Fvs.v3c.v2v3comb.ccpmoho.iter.1.Z.npz   # v2v3 combined Vsv (.Z)
 export SMOO=$A/v3c/smoomoho/Fvs.v3c.ccpmoho.smoomoho.iter.4.ZT.npz  # smooth-xi (ZT)
 export FINAL=$CCP/Moho.picked/moho_ccp_refined.final.mat  # CCP refined Moho (red line / --moho-grid)
+# v4 (statewide, patched 2889 nodes; SW/NW inland gaps filled; 2026-12-18). setup 4 -> col2 true Vsv;
+# xi=1 and Vp/Vs ~1.75 frozen this iteration (no xi panel on the Vsv iters). Built --with-posterior,
+# so the npz carries Vsv_err[n,161] (sigma from the posterior; use only for a map error-panel).
+# Fvs npz = Average/posterior-MEAN -> maps / depth-slices / plan-view / crustal averages. For 1-D
+# profiles & cross-sections use the POSTERIOR (Posterior.out.<tag> or the .h5 Posterior group:
+# density P(Vsv|z) + median + credible band), not mean +/- sigma. Index by lon/lat, never i,j.
+export V4=$A/v4
+export FVSV4=$V4/Fvs.v4.iter.1.Z.npz               # v4 iter-1 cold Vsv (mean); iter-2 warm -> $V4/Fvs.v4.iter.2.Z.npz
+export FVSV4_H5=$V4/v4.iter.1.Z.h5                  # standard archive: Average + data_bestd + Posterior (raw) + rj-MCMC diagnostics
 export WA_MOHO=$MOHO
 export WA_TECTONICS_NPZ=$WA_DERIVED/wa_tectonics.npz
 export WA_BOUNDARIES_NPZ=$WA_DERIVED/wa_crustal_boundaries.npz
