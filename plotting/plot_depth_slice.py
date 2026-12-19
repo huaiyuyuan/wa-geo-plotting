@@ -99,15 +99,22 @@ def _mask_wa_points(lon, lat):
         return np.ones(len(lon), dtype=bool)
 
 # ── Map axes ─────────────────────────────────────────────────────────────────
-def _make_ax(fig, rect):
+def _make_ax(fig, rect, extent=None):
+    # Albers equal-area, central meridian 121E, standard parallels 17.5S/31.5S -- the shared GSWA
+    # frame used by plot_wa_map / the v3c maps, so depth slices sit in the same frame as that set.
     if _HAS_CARTOPY:
-        ax = fig.add_axes(rect, projection=ccrs.PlateCarree())
+        proj = ccrs.AlbersEqualArea(central_longitude=121.0, standard_parallels=(-17.5, -31.5))
+        ax = fig.add_axes(rect, projection=proj)
         ax.set_facecolor('lightgrey')
         ax.coastlines('50m', linewidth=0.8, color='k', zorder=10)
+        if extent is not None:
+            ax.set_extent([extent[0], extent[1], extent[2], extent[3]], crs=ccrs.PlateCarree())
     else:
         ax = fig.add_axes(rect)
         ax.set_facecolor('lightgrey')
         ax.set_aspect('equal')
+        if extent is not None:
+            ax.set_xlim(extent[0], extent[1]); ax.set_ylim(extent[2], extent[3])
     return ax
 
 def _add_states_ocean(ax, ocean='lightgrey', states='lightgrey'):
@@ -239,7 +246,16 @@ DIV_WHITE = 0.5     # neutral (white) band width in colour steps (0.5 = half a s
 def _cmap(name, n=32):
     """Diverging maps: n colour levels split evenly either side of a neutral (white) band of
     DIV_WHITE levels - fractional allowed (0.5 = one white step half as wide as a colour step;
-    1 = exactly one white step); DIV_GAP skips the palest +-gap of the base map."""
+    1 = exactly one white step); DIV_GAP skips the palest +-gap of the base map.
+    A path to a MATLAB .mat colormap (first Nx3 array, e.g. cmapx.mat) loads that colormap -- the
+    rainbow used for absolute Vsv on the v3c maps (warm = slow, red low -> blue high)."""
+    if isinstance(name, str) and name.endswith('.mat') and os.path.isfile(name):
+        from matplotlib.colors import ListedColormap
+        from scipy.io import loadmat
+        for _k, _v in loadmat(name).items():
+            _v = np.asarray(_v)
+            if not _k.startswith('__') and _v.ndim == 2 and _v.shape[1] == 3:
+                return ListedColormap(_v.astype(float), name='cmapx')
     if name in DIVERGING and (DIV_GAP > 0 or DIV_WHITE > 0):
         from matplotlib.colors import ListedColormap
         base = matplotlib.colormaps[name]
@@ -298,6 +314,9 @@ def main():
     ap.add_argument('--vmax-rel',   type=float, default=None)
     ap.add_argument('--min-ndat',   type=int,   default=35,
                     help='Grey out nodes with <N measurements (default 35)')
+    ap.add_argument('--extent', nargs=4, type=float, default=[112.0, 127.0, -36.0, -20.0],
+                    metavar=('LON0', 'LON1', 'LAT0', 'LAT1'),
+                    help='map frame lon0 lon1 lat0 lat1 (default the v3c frame 112 127 -36 -20)')
     ap.add_argument('--max-dist',   type=float, default=0.5,
                     help='Max deg from nearest node for smooth panels (default 0.5)')
     ap.add_argument('--no-rel',  action='store_true')
@@ -376,7 +395,7 @@ def main():
         fig.suptitle(title, fontsize=11, fontweight='bold')
 
         # ── Panel 1: Absolute ────────────────────────────────────────────────
-        ax1 = _make_ax(fig, [0.04, 0.53, 0.40, 0.42])
+        ax1 = _make_ax(fig, [0.04, 0.53, 0.40, 0.42], extent=args.extent)
         if args.smooth:
             im1, g1lo, g1la, g1v = _plot_smooth(
                 ax1, Lon_sm, Lat_sm, val_sm, cmap_abs, vmin_a, vmax_a,
@@ -399,7 +418,7 @@ def main():
         _add_states_ocean(ax1)
 
         # ── Panel 2: Relative ────────────────────────────────────────────────
-        ax2 = _make_ax(fig, [0.53, 0.53, 0.40, 0.42])
+        ax2 = _make_ax(fig, [0.53, 0.53, 0.40, 0.42], extent=args.extent)
         if rel_sm is not None and not args.no_rel and dlnD is not None:
             if args.smooth:
                 im2, g2lo, g2la, g2v = _plot_smooth(
@@ -427,7 +446,7 @@ def main():
         _add_states_ocean(ax2)
 
         # ── Panel 3: Misfit ──────────────────────────────────────────────────
-        ax3 = _make_ax(fig, [0.04, 0.05, 0.40, 0.42])
+        ax3 = _make_ax(fig, [0.04, 0.05, 0.40, 0.42], extent=args.extent)
         if 'Misfit' in d:
             mis = d['Misfit'][wa_mask].copy().astype(float)
             if args.min_ndat > 0 and ndat_wa is not None:
@@ -444,7 +463,7 @@ def main():
         _add_states_ocean(ax3)
 
         # ── Panel 4: Coverage ────────────────────────────────────────────────
-        ax4 = _make_ax(fig, [0.53, 0.05, 0.40, 0.42])
+        ax4 = _make_ax(fig, [0.53, 0.05, 0.40, 0.42], extent=args.extent)
         if 'Ndat' in d:
             nd = d['Ndat'][wa_mask].astype(float)
             im4 = _plot_scatter(ax4, Lon_wa, Lat_wa, nd,
