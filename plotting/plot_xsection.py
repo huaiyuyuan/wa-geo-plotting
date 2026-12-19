@@ -783,7 +783,8 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  long_ratio=3.0, moho_mask=0.5, xi_panel='xi', xi_ref='depth',
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
-                 smooth=False, geol_tag='', vs_smooth=0.0, xi_gap=None, xi_cmap='rwb',
+                 smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
+                 xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
@@ -869,6 +870,8 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     elif ref_mean is None:
         ref_mean = _node_ref(Vsv)
     dln_p = (vsv_p - ref_mean[None, :]) / ref_mean[None, :] * 100.0
+    if dln_smooth and dln_smooth > 0:        # smooth the variation panel only (abs stays crisp)
+        dln_p = _nan_gauss(dln_p, dln_smooth)
     _ref_lbl = {'profile': 'profile mean at each depth',
                 'allprofiles': 'all-profiles mean at each depth'}.get(var_ref, _ref_label())
 
@@ -1523,6 +1526,10 @@ def main():
     ap.add_argument('--vs-smooth', dest='vs_smooth', type=float, default=0.0, metavar='SIGMA',
                     help='gently Gaussian-smooth the Vs panel only (NaN-aware, SIGMA in grid '
                          'cells; try 1-2). 0 = off. Does not touch xi / CCP.')
+    ap.add_argument('--dln-smooth', dest='dln_smooth', type=float, default=0.0, metavar='SIGMA',
+                    help='gently Gaussian-smooth the dVsv variation panel only (NaN-aware, SIGMA '
+                         'in grid cells; try 2-3 for the sparse v4 grid). 0 = off. Abs panel '
+                         'stays crisp; does not touch xi / CCP.')
     ap.add_argument('--dvsv-cmap', dest='dvsv_cmap', default='RdBu', metavar='NAME',
                     help="dlnVs / dViso panel colormap (default RdBu). Any matplotlib name, "
                          "e.g. jet_r (flipped MATLAB jet), seismic, coolwarm.")
@@ -1837,6 +1844,7 @@ def main():
               div_gap=args.div_gap, div_white=args.div_white,
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
+              dln_smooth=args.dln_smooth,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
