@@ -53,9 +53,10 @@ def load_model(spec, d_max):
     zm = z <= d_max if d_max else np.ones(len(z), bool)
     V = np.asarray(d['Vsv'], float)[:, zm]
     E = np.asarray(d['Vsv_err'], float)[:, zm] if 'Vsv_err' in d else None
+    Ndat = d['Ndat'] if 'Ndat' in d else None
     print(f"  {label}: {os.path.basename(path)} -> {vname}{note}, {len(d['Lon'])} nodes")
     return dict(label=label, vname=vname, note=note, Lon=d['Lon'], Lat=d['Lat'], z=z[zm],
-                V=V, E=E, mean=np.nanmean(V, axis=0))
+                V=V, E=E, Ndat=Ndat, mean=np.nanmean(V, axis=0))
 
 
 def sample(m, plon, plat):
@@ -78,11 +79,19 @@ def plot_one(sec, A, B, a, scale):
     z = A['z']                                     # common depth axis = model A's
     for k in sB:
         sB[k] = on_z(sB[k], B['z'], z)
+    _dsig = px._sig2(a.dln_smooth)                  # smooth dVsv panels only (abs stays crisp)
+    if np.any(np.asarray(_dsig, float) > 0):
+        sA['rel'] = px._nan_gauss(sA['rel'], _dsig)
+        sB['rel'] = px._nan_gauss(sB['rel'], _dsig)
     rows = [r for r in a.rows if not (r == 'err' and (sA['err'] is None or sB['err'] is None))]
     moho = None
     if px.plot_section._moho_interp is not None:
         mi = px.plot_section._moho_interp
         moho = np.array([float(np.ravel(mi(la, lo))[0]) for la, lo in zip(plat, plon)])
+    moho_ccp = None
+    _mc = getattr(px.plot_section, '_moho_ccp_interp', None)
+    if _mc is not None:
+        moho_ccp = np.array([float(np.ravel(_mc(la, lo))[0]) for la, lo in zip(plat, plon)])
 
     # shared colour limits per row
     def both(key):
@@ -97,7 +106,17 @@ def plot_one(sec, A, B, a, scale):
     lims['rel'] = (-a.clim_rel, a.clim_rel)
     if 'err' in rows:
         lims['err'] = (0.0, float(np.nanpercentile(both('err'), 90)))
-    cm = {'abs': px._cmap(px.CMAP_ABS, a.ncolors), 'rel': px._cmap('RdBu', a.ncolors),
+    _nd = a.dln_ncolors or a.ncolors
+    _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
+    _relcm = px._cmap(a.dvsv_cmap, _nd) if a.dvsv_cmap in _CUSTOM else \
+        matplotlib.colormaps[a.dvsv_cmap].resampled(_nd)
+    if a.dln_white and a.dln_white > 0:                 # whiten the central N bands around 0
+        from matplotlib.colors import ListedColormap
+        _rc = _relcm(np.linspace(0, 1, _nd))
+        _c0 = max((_nd - a.dln_white) // 2, 0)
+        _rc[_c0:_c0 + a.dln_white] = (1, 1, 1, 1)
+        _relcm = ListedColormap(_rc, name='dln_white')
+    cm = {'abs': px._cmap(a.abs_cmap, a.abs_ncolors or a.ncolors), 'rel': _relcm,
           'err': px._cmap('YlOrRd', a.ncolors), 'diff': px._cmap('RdBu', a.ncolors)}
     diffs = {'abs': ((sA['abs'] / sB['abs'] - 1) * 100, a.clim_diff, f"{A['label']} vs {B['label']} (%)"),
              'rel': (sA['rel'] - sB['rel'], a.clim_rel, 'dVs difference (% points)'),
@@ -129,14 +148,25 @@ def plot_one(sec, A, B, a, scale):
                 ext = 'max' if row == 'err' else 'both'
                 clab = {'abs': f"{M['vname']} (km/s)", 'rel': f"d{M['vname']} (%)",
                         'err': 'IQR/2 (km/s)'}[row]
-                title = {'abs': f"{M['vname']} (km/s)", 'rel': f"d{M['vname']} (%) vs model mean",
+                _rl = 'Yilgarn mean' if a.var_ref == 'yilgarn' else 'model mean'
+                title = {'abs': f"{M['vname']} (km/s)", 'rel': f"d{M['vname']} (%) vs {_rl}",
                          'err': 'posterior uncertainty (IQR/2)'}[row]
             else:
                 data, lim, clab = diffs[row]
                 if data is None:
                     ax.set_visible(False); axes.append(ax); continue
                 vmin, vmax, cmap, ext, title = -lim, lim, cm['diff'], 'both', clab
-            im = ax.pcolormesh(D, Z, data, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto')
+            _bands = a.abs_ncolors if row == 'abs' else (a.dln_ncolors if row == 'rel' else None)
+            Zm = np.ma.array(data, mask=~np.isfinite(data))
+            if a.field_style == 'smooth' and not _bands:
+                im = ax.pcolormesh(D, Z, Zm, cmap=cmap, vmin=vmin, vmax=vmax, shading='gouraud')
+            else:
+                lv = np.linspace(vmin, vmax, (_bands or a.ncolors) + 1)
+                im = ax.contourf(D, Z, Zm, levels=lv, cmap=cmap, extend=ext, antialiased=True)
+                try:
+                    im.set_edgecolor('face')
+                except Exception:
+                    pass
             ax.set_ylim(zbot, 0); ax.set_xlim(0, dist[-1])
             ax.set_title(title, fontsize=8, loc='left')
             ax.tick_params(labelsize=7)
@@ -148,6 +178,9 @@ def plot_one(sec, A, B, a, scale):
                 ax.set_xlabel('Distance (km)', fontsize=8)
             if moho is not None:
                 px._draw_moho(ax, dist, moho, zbot, a.moho_mask, lw=0.9)
+            if moho_ccp is not None:
+                ax.plot(dist, moho_ccp, color='red', lw=1.0, alpha=0.95, zorder=4,
+                        solid_capstyle='round')
             pos = ax.get_position()
             cax = fig.add_axes([pos.x1 + 0.08 / W, pos.y0, 0.13 / W, pos.height])
             cbar = fig.colorbar(im, cax=cax, extend=ext)
@@ -215,6 +248,37 @@ def main():
     ap.add_argument('--bnd-lines', action='store_true',
                     help='also draw boundaries as dashed lines through the panels')
     ap.add_argument('--litho-npz'); ap.add_argument('--tect-npz'); ap.add_argument('--bnd-npz')
+    # --- styling to match the single-section plots (plot_xsection) ---
+    ap.add_argument('--abs-cmap', default='cmapx',
+                    help="absolute Vsv colormap: 'cmapx', a cmapx.mat path ($CMAPX), 'Spectral', "
+                         "or any matplotlib name")
+    ap.add_argument('--abs-ncolors', type=int, default=None,
+                    help='bands for the abs panel (default follows --ncolors / --field-style)')
+    ap.add_argument('--dvsv-cmap', default='RdBu',
+                    help="dVsv colormap: rwb (red-white-blue), RdBu, jet_r, ...")
+    ap.add_argument('--dln-ncolors', type=int, default=None,
+                    help='bands for the dVsv panel (default follows --ncolors)')
+    ap.add_argument('--dln-white', type=int, default=0,
+                    help='whiten the central N bands of the dVsv colormap (around 0)')
+    ap.add_argument('--dln-smooth', type=float, nargs='+', default=[0.0],
+                    help='smooth the dVsv panels: one value isotropic, two = "VERT HORIZ" cells')
+    ap.add_argument('--var-ref', default='model', choices=['model', 'yilgarn'],
+                    help="dVsv baseline per depth: each model's whole-model mean (default) or its "
+                         "Yilgarn-domain mean")
+    ap.add_argument('--field-style', default='smooth', choices=['contourf', 'smooth'],
+                    help='smooth = gouraud shading (default); contourf = discrete bands')
+    ap.add_argument('--moho-ccp', default=None,
+                    help='CCP refined Moho pick .mat, drawn as a solid red line on every column')
+    ap.add_argument('--geol-track', action='store_true',
+                    help='greenstone fill + gold-deposit track above each column')
+    ap.add_argument('--greenstone-npz', default='data/geology/yilgarn_units.npz')
+    ap.add_argument('--deposit-dir', default=None)
+    ap.add_argument('--deposits', default='gold')
+    ap.add_argument('--gold-file', default=None)
+    ap.add_argument('--gold-style', default='markers', choices=['markers', 'lines'])
+    ap.add_argument('--gold-swath', type=float, default=50.0)
+    ap.add_argument('--craton-line', action='store_true')
+    ap.add_argument('--craton-outline', default='data/geology/yilgarn_craton_outline.txt')
     ap.add_argument('--nproc', type=int, default=1)
     ap.add_argument('--out-dir', default='figures/compare')
     a = ap.parse_args()
@@ -224,12 +288,32 @@ def main():
 
     print('Models:')
     A, B = (load_model(s, a.d_max) for s in a.models)
+    if a.var_ref == 'yilgarn':                     # dVsv baseline = each model's Yilgarn-domain mean
+        from domains import Domains
+        D = Domains(px._resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', a.tect_npz))
+        for m in (A, B):
+            dnode = {'Lon': m['Lon'], 'Lat': m['Lat']}
+            if m.get('Ndat') is not None:
+                dnode['Ndat'] = m['Ndat']
+            mask = D.node_mask(dnode, 'yilgarn')
+            if not mask.any():
+                sys.exit("no model nodes in the Yilgarn domain")
+            m['mean'] = np.nanmean(m['V'][mask], axis=0)
+            print(f"  {m['label']}: Yilgarn ref = {int(mask.sum())} nodes")
     if not a.no_strips and a.strips:
+        _dep = px._deposit_points(a) if a.geol_track else None
+        _gs = a.greenstone_npz if a.geol_track else None
+        _cr = a.craton_outline if a.craton_line else None
         px._GEO = px._load_geology(a.strips, a.litho_npz, a.tect_npz, a.bnd_npz,
-                                   lines=a.bnd_lines, domain_colours=a.domain_colours)
+                                   lines=a.bnd_lines, domain_colours=a.domain_colours,
+                                   greenstone_npz=_gs, deposits=_dep, dep_swath=a.gold_swath,
+                                   craton_outline=_cr)
     px.plot_section._moho_interp = None
     if a.moho:
-        px.plot_section._moho_interp = px.load_moho_interp(a.moho)
+        px.plot_section._moho_interp = px._load_moho_interp(a.moho)
+    px.plot_section._moho_ccp_interp = None
+    if a.moho_ccp:
+        px.plot_section._moho_ccp_interp = px._load_moho_interp(a.moho_ccp)
     secs = px._load_sections(a.load_sections)
     if a.sections:
         secs = [s for s in secs if s[4] in a.sections]
