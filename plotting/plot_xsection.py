@@ -784,7 +784,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
-                 dln_ncolors=None, abs_ncolors=None, xi_gap=None, xi_cmap='rwb',
+                 dln_ncolors=None, abs_ncolors=None, dln_white=0, xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
@@ -991,6 +991,12 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
         _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
         _relcm = _cmap(dvsv_cmap, _nd) if dvsv_cmap in _CUSTOM else \
             matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # jet_r (MATLAB) / rwb (red-white-blue)
+        if dln_white and int(dln_white) > 0:                 # whiten the central N bands around 0
+            from matplotlib.colors import ListedColormap
+            _cols = _relcm(np.linspace(0, 1, _nd))
+            _c0 = max((_nd - int(dln_white)) // 2, 0)
+            _cols[_c0:_c0 + int(dln_white)] = (1, 1, 1, 1)
+            _relcm = ListedColormap(_cols, name='dln_white')
         _pcolor(axes[r], dln_p, _relcm, -clim_rel, clim_rel,
                 f'd{vname} (%)', title=f'd{vname} (%) vs {_ref_lbl}', bands=dln_ncolors); r += 1
     if 'vdiff' in rows and vdiff_p is not None:
@@ -1541,6 +1547,10 @@ def main():
                     help='draw the absolute Vsv panel as N discrete contourf bands even under '
                          '--field-style smooth (e.g. 16-24 for fewer colours). Default: follow '
                          '--field-style (smooth = continuous).')
+    ap.add_argument('--dln-white', dest='dln_white', type=int, default=0, metavar='N',
+                    help='whiten the central N bands of the dVsv colormap (around 0), so near-zero '
+                         'variation reads as white. Try 2. 0 = off. Works with any --dvsv-cmap '
+                         '(rwb, RdBu, jet_r, ...).')
     ap.add_argument('--dvsv-cmap', dest='dvsv_cmap', default='RdBu', metavar='NAME',
                     help="dlnVs / dViso panel colormap (default RdBu). Any matplotlib name, "
                          "e.g. jet_r (flipped MATLAB jet), seismic, coolwarm.")
@@ -1856,7 +1866,7 @@ def main():
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
               dln_smooth=args.dln_smooth, dln_ncolors=args.dln_ncolors,
-              abs_ncolors=args.abs_ncolors,
+              abs_ncolors=args.abs_ncolors, dln_white=args.dln_white,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
