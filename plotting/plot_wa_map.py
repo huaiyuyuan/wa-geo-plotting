@@ -479,7 +479,7 @@ def _add_scalebar(ax, length_km=200, loc='lower right', color='k', lw=3.2, fonts
 
 
 def _draw_sections(ax, sections, polylines, lkw, xyc, tick_km,
-                   line_colour='k', label_colour='red'):
+                   line_colour='k', label_colour='red', lw=2.0):
     """Profile lines on the map: white halo + coloured line, start/end rings, distance
     ticks + labels every tick_km, and the section label at the start."""
     import matplotlib.patheffects as _pe
@@ -490,8 +490,8 @@ def _draw_sections(ax, sections, polylines, lkw, xyc, tick_km,
             plat, plon, dist = px._polyline_path(plo, pla)
         else:
             plat, plon, dist = px._great_circle_path(lat1, lon1, lat2, lon2)
-        ax.plot(plon, plat, 'w-', lw=3.4, zorder=5, **lkw)   # white halo
-        ax.plot(plon, plat, '-', color=line_colour, lw=2.0, zorder=6, **lkw)
+        ax.plot(plon, plat, 'w-', lw=lw + 1.4, zorder=5, **lkw)   # white halo
+        ax.plot(plon, plat, '-', color=line_colour, lw=lw, zorder=6, **lkw)
         ax.plot(plon[0], plat[0], 'o', mfc='none', mec=line_colour, mew=0.9, ms=4, zorder=7, **lkw)
         ax.plot(plon[-1], plat[-1], 'o', mfc='none', mec=line_colour, mew=0.9, ms=4, zorder=7, **lkw)
         for dkm in np.arange(0, dist[-1], tick_km):
@@ -509,6 +509,7 @@ def _draw_sections(ax, sections, polylines, lkw, xyc, tick_km,
 def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None,
              litho_npz=None, tick_km=100, stations=None, style='map2022',
              extra_sections=None, extra_polylines=None, extra_colour='blue',
+             section_lw=2.0, extra_lw=2.0,
              footprint=None, footprint_veil=0.5, tect_npz=None, bnd_npz=None,
              projection='albers', legend='upper left', labels='major',
              label_scale=1.4, polylines=None, overlays=None, geo=None,
@@ -712,10 +713,11 @@ def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None
         from matplotlib.collections import LineCollection
         ax.add_collection(LineCollection(geo['bnd'].lines, colors='firebrick',
                                          linewidths=0.9, alpha=0.8, zorder=4, **lkw))
-    _draw_sections(ax, sections, polylines, lkw, xyc, tick_km, line_colour='k', label_colour='red')
+    _draw_sections(ax, sections, polylines, lkw, xyc, tick_km, line_colour='k',
+                   label_colour='red', lw=section_lw)
     if extra_sections:          # e.g. L1/L2 overlaid in blue with the same distance ticks
         _draw_sections(ax, extra_sections, extra_polylines, lkw, xyc, tick_km,
-                       line_colour=extra_colour, label_colour=extra_colour)
+                       line_colour=extra_colour, label_colour=extra_colour, lw=extra_lw)
 
     # Grey ocean mask + coastline on top (like the depth-slice panels)
     if _geo:
@@ -859,6 +861,10 @@ def main():
     ap.add_argument('--extra-polylines', default=None,
                     help='polylines npz for --extra-sections (true picked paths)')
     ap.add_argument('--extra-colour', default='blue', help='colour for --extra-sections (default blue)')
+    ap.add_argument('--extra-lw', type=float, default=2.0,
+                    help='line width for --extra-sections (default 2.0; e.g. 1.2 thin, 3.5 thick)')
+    ap.add_argument('--section-lw', type=float, default=2.0,
+                    help='line width for --sections (default 2.0)')
     ap.add_argument('--extent', nargs=4, type=float, default=None,
                     metavar=('LON0', 'LON1', 'LAT0', 'LAT1'), help='map frame')
     ap.add_argument('--stations', default=None, help='WA Array stations file (code lat lon)')
@@ -1450,7 +1456,7 @@ def main():
                         px._resolve_npz('LITHOLOGY_NPZ', 'wa_lithology.npz', args.litho_npz)),
              tick_km=args.index_tick, stations=sta, style=args.index_style,
              extra_sections=extra_sections, extra_polylines=extra_poly,
-             extra_colour=args.extra_colour,
+             extra_colour=args.extra_colour, section_lw=args.section_lw, extra_lw=args.extra_lw,
              footprint=fp, footprint_veil=args.footprint_veil,
              tect_npz=px._resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
              bnd_npz=px._resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz),
