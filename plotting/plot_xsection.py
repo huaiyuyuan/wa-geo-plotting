@@ -784,7 +784,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
-                 dln_ncolors=None, xi_gap=None, xi_cmap='rwb',
+                 dln_ncolors=None, abs_ncolors=None, xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
@@ -983,12 +983,14 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     ncd = _ncd(ncolors, smooth)              # colours per map: 256 (smooth) or ncolors (bands)
     r = 0
     if 'abs' in rows:
-        _pcolor(axes[r], vsv_p, _cmap(CMAP_ABS, ncd), vmin_v, vmax_v,
-                f'{vname} (km/s)', title=f'{vname} (km/s)'); r += 1
+        _na = abs_ncolors if abs_ncolors else ncd      # band the abs panel only
+        _pcolor(axes[r], vsv_p, _cmap(CMAP_ABS, _na), vmin_v, vmax_v,
+                f'{vname} (km/s)', title=f'{vname} (km/s)', bands=abs_ncolors); r += 1
     if 'rel' in rows:
         _nd = dln_ncolors if dln_ncolors else ncd      # band the dVsv panel only, abs stays smooth
-        _relcm = _cmap('RdBu', _nd) if dvsv_cmap == 'RdBu' else \
-            matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # e.g. jet_r (flipped MATLAB jet)
+        _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
+        _relcm = _cmap(dvsv_cmap, _nd) if dvsv_cmap in _CUSTOM else \
+            matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # jet_r (MATLAB) / rwb (red-white-blue)
         _pcolor(axes[r], dln_p, _relcm, -clim_rel, clim_rel,
                 f'd{vname} (%)', title=f'd{vname} (%) vs {_ref_lbl}', bands=dln_ncolors); r += 1
     if 'vdiff' in rows and vdiff_p is not None:
@@ -1535,6 +1537,10 @@ def main():
                     help='draw the dVsv variation panel as N discrete contourf bands even under '
                          '--field-style smooth (e.g. 16), so the abs panel stays continuous while '
                          'the variation panel reads as clean bands. Default: follow --field-style.')
+    ap.add_argument('--abs-ncolors', dest='abs_ncolors', type=int, default=None, metavar='N',
+                    help='draw the absolute Vsv panel as N discrete contourf bands even under '
+                         '--field-style smooth (e.g. 16-24 for fewer colours). Default: follow '
+                         '--field-style (smooth = continuous).')
     ap.add_argument('--dvsv-cmap', dest='dvsv_cmap', default='RdBu', metavar='NAME',
                     help="dlnVs / dViso panel colormap (default RdBu). Any matplotlib name, "
                          "e.g. jet_r (flipped MATLAB jet), seismic, coolwarm.")
@@ -1850,6 +1856,7 @@ def main():
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
               dln_smooth=args.dln_smooth, dln_ncolors=args.dln_ncolors,
+              abs_ncolors=args.abs_ncolors,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
