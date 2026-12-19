@@ -766,13 +766,26 @@ def _nan_gauss(a, sigma):
     from scipy.ndimage import gaussian_filter
     a = np.asarray(a, float)
     m = np.isfinite(a)
-    if not sigma or sigma <= 0 or not m.any():
+    _smax = max(sigma) if np.iterable(sigma) else sigma     # sigma may be scalar or (ax0, ax1)
+    if not _smax or _smax <= 0 or not m.any():
         return a
     num = gaussian_filter(np.where(m, a, 0.0), sigma, mode='nearest')
     den = gaussian_filter(m.astype(float), sigma, mode='nearest')
     out = np.where(den > 1e-6, num / den, np.nan)
     out[~m] = np.nan
     return out
+
+
+def _sig2(vals):
+    """Smoothing sigma from CLI: 1 value -> isotropic scalar; 2 values -> "VERT HORIZ" mapped to
+    the field's array axes (axis0 = distance/horizontal, axis1 = depth/vertical)."""
+    if vals is None:
+        return 0.0
+    v = list(vals) if np.iterable(vals) else [vals]
+    if len(v) == 1:
+        return float(v[0])
+    z, x = float(v[0]), float(v[1])            # user order: vertical (depth), horizontal (distance)
+    return (x, z)                              # array order: (distance axis0, depth axis1)
 
 
 def plot_section(d, lat1, lon1, lat2, lon2, label,
@@ -824,7 +837,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
 
     print("  Sampling ...")
     vsv_p = _sample_profile(Lon, Lat, Vsv, plon, plat)
-    if vs_smooth and vs_smooth > 0:               # gentle NaN-aware smooth of the Vs field only
+    if np.any(np.asarray(vs_smooth, float) > 0):  # gentle NaN-aware smooth of the Vs field only
         vsv_p = _nan_gauss(vsv_p, vs_smooth)
     err_p = _sample_profile(Lon, Lat, Vsv_err, plon, plat) if Vsv_err is not None else None
     xi_p  = _sample_profile(Lon, Lat, Xi, plon, plat) if Xi is not None else None
@@ -870,7 +883,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     elif ref_mean is None:
         ref_mean = _node_ref(Vsv)
     dln_p = (vsv_p - ref_mean[None, :]) / ref_mean[None, :] * 100.0
-    if dln_smooth and dln_smooth > 0:        # smooth the variation panel only (abs stays crisp)
+    if np.any(np.asarray(dln_smooth, float) > 0):  # smooth variation panel only (abs stays crisp)
         dln_p = _nan_gauss(dln_p, dln_smooth)
     _ref_lbl = {'profile': 'profile mean at each depth',
                 'allprofiles': 'all-profiles mean at each depth'}.get(var_ref, _ref_label())
@@ -1532,13 +1545,17 @@ def main():
                     help='±clim for dlnVsv %% (default 6)')
     ap.add_argument('--ncolors',   type=int,   default=16,
                     help='Discrete colour levels per colormap (default 16; e.g. 32 for finer)')
-    ap.add_argument('--vs-smooth', dest='vs_smooth', type=float, default=0.0, metavar='SIGMA',
-                    help='gently Gaussian-smooth the Vs panel only (NaN-aware, SIGMA in grid '
-                         'cells; try 1-2). 0 = off. Does not touch xi / CCP.')
-    ap.add_argument('--dln-smooth', dest='dln_smooth', type=float, default=0.0, metavar='SIGMA',
-                    help='gently Gaussian-smooth the dVsv variation panel only (NaN-aware, SIGMA '
-                         'in grid cells; try 2-3 for the sparse v4 grid). 0 = off. Abs panel '
-                         'stays crisp; does not touch xi / CCP.')
+    ap.add_argument('--vs-smooth', dest='vs_smooth', type=float, nargs='+', default=[0.0],
+                    metavar='SIGMA',
+                    help='NaN-aware smoothing of the Vs panel only, in grid cells. ONE value = '
+                         'isotropic; TWO values = "VERT HORIZ" (depth cell ~0.5 km, horiz cell '
+                         '~9 km), e.g. "6 1" smooths depth more than distance. 0 = off.')
+    ap.add_argument('--dln-smooth', dest='dln_smooth', type=float, nargs='+', default=[0.0],
+                    metavar='SIGMA',
+                    help='NaN-aware smoothing of the dVsv variation panel only, in grid cells. '
+                         'ONE value = isotropic; TWO values = "VERT HORIZ" (depth cell ~0.5 km, '
+                         'horiz cell ~9 km), e.g. "6 1" depth-averages like a MATLAB load. Abs '
+                         'panel stays crisp. 0 = off.')
     ap.add_argument('--dln-ncolors', dest='dln_ncolors', type=int, default=None, metavar='N',
                     help='draw the dVsv variation panel as N discrete contourf bands even under '
                          '--field-style smooth (e.g. 16), so the abs panel stays continuous while '
@@ -1864,8 +1881,8 @@ def main():
               xi_panel=args.xi_panel, xi_ref=args.xi_ref, clim_xi=args.clim_xi,
               div_gap=args.div_gap, div_white=args.div_white,
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
-              smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
-              dln_smooth=args.dln_smooth, dln_ncolors=args.dln_ncolors,
+              smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=_sig2(args.vs_smooth),
+              dln_smooth=_sig2(args.dln_smooth), dln_ncolors=args.dln_ncolors,
               abs_ncolors=args.abs_ncolors, dln_white=args.dln_white,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
