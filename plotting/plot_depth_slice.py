@@ -140,6 +140,20 @@ def _add_states_ocean(ax, ocean='lightgrey', states='lightgrey'):
                           linewidth=0.8, zorder=11)
 
 # ── Interpolation ─────────────────────────────────────────────────────────────
+def _add_boundaries(ax):
+    """Overlay the GSWA Major Crustal (terrane) boundaries, as on the v3c velocity maps."""
+    if not _HAS_CARTOPY:
+        return
+    try:
+        import sys as _sys
+        _bd = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'basemap')
+        if _bd not in _sys.path:
+            _sys.path.insert(0, _bd)
+        from wa_basemap import add_crustal_boundaries
+        add_crustal_boundaries(ax, transform=ccrs.PlateCarree())
+    except Exception as _e:
+        print(f"  (boundaries overlay skipped: {_e})")
+
 def _interp_to_grid(lon, lat, val, npts=200,
                     lon_range=None, lat_range=None, method='rbf'):
     lo0 = lon_range[0] if lon_range else lon.min() - 0.3
@@ -317,6 +331,8 @@ def main():
     ap.add_argument('--extent', nargs=4, type=float, default=[112.0, 127.0, -36.0, -20.0],
                     metavar=('LON0', 'LON1', 'LAT0', 'LAT1'),
                     help='map frame lon0 lon1 lat0 lat1 (default the v3c frame 112 127 -36 -20)')
+    ap.add_argument('--boundaries', action='store_true',
+                    help='overlay the GSWA major crustal (terrane) boundaries, as on the v3c maps')
     ap.add_argument('--max-dist',   type=float, default=0.5,
                     help='Max deg from nearest node for smooth panels (default 0.5)')
     ap.add_argument('--no-rel',  action='store_true')
@@ -416,6 +432,7 @@ def main():
         plt.colorbar(im1, ax=ax1, shrink=0.8, label=flabel, extend='both')
         ax1.set_title(f'Absolute  (mean={val_mean:.3f})', fontsize=9)
         _add_states_ocean(ax1)
+        if args.boundaries: _add_boundaries(ax1)
 
         # ── Panel 2: Relative ────────────────────────────────────────────────
         ax2 = _make_ax(fig, [0.53, 0.53, 0.40, 0.42], extent=args.extent)
@@ -444,6 +461,7 @@ def main():
         else:
             ax2.set_visible(False)
         _add_states_ocean(ax2)
+        if args.boundaries: _add_boundaries(ax2)
 
         # ── Panel 3: Misfit ──────────────────────────────────────────────────
         ax3 = _make_ax(fig, [0.04, 0.05, 0.40, 0.42], extent=args.extent)
@@ -461,6 +479,7 @@ def main():
                              label='RMS misfit (km/s)', extend='max')
                 ax3.set_title('Data misfit (RMS) — per node', fontsize=9)
         _add_states_ocean(ax3)
+        if args.boundaries: _add_boundaries(ax3)
 
         # ── Panel 4: Coverage ────────────────────────────────────────────────
         ax4 = _make_ax(fig, [0.53, 0.05, 0.40, 0.42], extent=args.extent)
@@ -472,6 +491,7 @@ def main():
             plt.colorbar(im4, ax=ax4, shrink=0.8, label='N measurements')
             ax4.set_title('Data coverage (N measurements)', fontsize=9)
         _add_states_ocean(ax4)
+        if args.boundaries: _add_boundaries(ax4)
 
         out = os.path.join(args.out_dir,
                            f"depth_slice.{args.field}.{zt:.0f}km.png")
