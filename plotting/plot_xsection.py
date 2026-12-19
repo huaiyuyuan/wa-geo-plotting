@@ -784,7 +784,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
-                 xi_gap=None, xi_cmap='rwb',
+                 dln_ncolors=None, xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
@@ -953,12 +953,12 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                      y=1.0 - 0.12 / fig_h, va='top')
     print(f"  Panels {panel_w_in:.2f} x {panel_h_in:.2f} in  ->  VE {vexag:.2f}x")
 
-    def _pcolor(ax, data, cmap, vmin, vmax, clabel, extend='both', title=''):
+    def _pcolor(ax, data, cmap, vmin, vmax, clabel, extend='both', title='', bands=None):
         Zm = np.ma.array(data, mask=~np.isfinite(data))
-        if smooth:                            # MATLAB-style continuous shading (interp)
+        if smooth and not bands:              # MATLAB-style continuous shading (interp)
             im = ax.pcolormesh(D, Z, Zm, cmap=cmap, vmin=vmin, vmax=vmax, shading='gouraud')
-        else:
-            lv = np.linspace(vmin, vmax, (ncolors or 16) + 1)   # contourf bands, like the maps
+        else:                                 # bands = force discrete contourf for THIS panel
+            lv = np.linspace(vmin, vmax, (bands or ncolors or 16) + 1)   # contourf bands, like the maps
             im = ax.contourf(D, Z, Zm, levels=lv, cmap=cmap, extend=extend, antialiased=True)
             try:
                 im.set_edgecolor('face')
@@ -986,10 +986,11 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
         _pcolor(axes[r], vsv_p, _cmap(CMAP_ABS, ncd), vmin_v, vmax_v,
                 f'{vname} (km/s)', title=f'{vname} (km/s)'); r += 1
     if 'rel' in rows:
-        _relcm = _cmap('RdBu', ncd) if dvsv_cmap == 'RdBu' else \
-            matplotlib.colormaps[dvsv_cmap].resampled(ncd)   # e.g. jet_r (flipped MATLAB jet)
+        _nd = dln_ncolors if dln_ncolors else ncd      # band the dVsv panel only, abs stays smooth
+        _relcm = _cmap('RdBu', _nd) if dvsv_cmap == 'RdBu' else \
+            matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # e.g. jet_r (flipped MATLAB jet)
         _pcolor(axes[r], dln_p, _relcm, -clim_rel, clim_rel,
-                f'd{vname} (%)', title=f'd{vname} (%) vs {_ref_lbl}'); r += 1
+                f'd{vname} (%)', title=f'd{vname} (%) vs {_ref_lbl}', bands=dln_ncolors); r += 1
     if 'vdiff' in rows and vdiff_p is not None:
         _pcolor(axes[r], vdiff_p, _cmap('RdBu', ncd), -clim_diff, clim_diff,
                 f'{vname} vs {_REF["label"]} (%)',
@@ -1530,6 +1531,10 @@ def main():
                     help='gently Gaussian-smooth the dVsv variation panel only (NaN-aware, SIGMA '
                          'in grid cells; try 2-3 for the sparse v4 grid). 0 = off. Abs panel '
                          'stays crisp; does not touch xi / CCP.')
+    ap.add_argument('--dln-ncolors', dest='dln_ncolors', type=int, default=None, metavar='N',
+                    help='draw the dVsv variation panel as N discrete contourf bands even under '
+                         '--field-style smooth (e.g. 16), so the abs panel stays continuous while '
+                         'the variation panel reads as clean bands. Default: follow --field-style.')
     ap.add_argument('--dvsv-cmap', dest='dvsv_cmap', default='RdBu', metavar='NAME',
                     help="dlnVs / dViso panel colormap (default RdBu). Any matplotlib name, "
                          "e.g. jet_r (flipped MATLAB jet), seismic, coolwarm.")
@@ -1844,7 +1849,7 @@ def main():
               div_gap=args.div_gap, div_white=args.div_white,
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=args.vs_smooth,
-              dln_smooth=args.dln_smooth,
+              dln_smooth=args.dln_smooth, dln_ncolors=args.dln_ncolors,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
