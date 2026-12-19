@@ -549,6 +549,14 @@ def _cmap(name, n=32):
     1 = exactly one white step); DIV_GAP skips the palest +-gap of the base map.
     'cmapx'/'rwb'/'rgb' are the map colormaps (matches plot_wa_map.py) so absolute cross-section
     panels read like the maps: Vsv=cmapx, xi=rwb (red<1<blue), Vp/Vs=rgb (slow red -> fast blue)."""
+    if isinstance(name, str) and name.endswith('.mat') and os.path.isfile(name):
+        from matplotlib.colors import LinearSegmentedColormap   # HY's real MATLAB cmapx.mat (Nx3)
+        from scipy.io import loadmat
+        for _k, _v in loadmat(name).items():
+            _v = np.asarray(_v)
+            if not _k.startswith('__') and _v.ndim == 2 and _v.shape[1] == 3:
+                cm = LinearSegmentedColormap.from_list('cmapx_mat', _v.astype(float), N=256)
+                return cm.resampled(n) if (n and n > 0) else cm
     if name == 'cmapx':
         return cmapx(n)
     if name == 'rwb':
@@ -797,7 +805,8 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
-                 dln_ncolors=None, abs_ncolors=None, dln_white=0, xi_gap=None, xi_cmap='rwb',
+                 dln_ncolors=None, abs_ncolors=None, dln_white=0, abs_cmap='cmapx',
+                 xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
     global DIV_GAP, DIV_WHITE, RWB_GAP
@@ -997,7 +1006,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     r = 0
     if 'abs' in rows:
         _na = abs_ncolors if abs_ncolors else ncd      # band the abs panel only
-        _pcolor(axes[r], vsv_p, _cmap(CMAP_ABS, _na), vmin_v, vmax_v,
+        _pcolor(axes[r], vsv_p, _cmap(abs_cmap, _na), vmin_v, vmax_v,
                 f'{vname} (km/s)', title=f'{vname} (km/s)', bands=abs_ncolors); r += 1
     if 'rel' in rows:
         _nd = dln_ncolors if dln_ncolors else ncd      # band the dVsv panel only, abs stays smooth
@@ -1564,6 +1573,10 @@ def main():
                     help='draw the absolute Vsv panel as N discrete contourf bands even under '
                          '--field-style smooth (e.g. 16-24 for fewer colours). Default: follow '
                          '--field-style (smooth = continuous).')
+    ap.add_argument('--abs-cmap', dest='abs_cmap', default='cmapx', metavar='NAME',
+                    help="absolute Vsv panel colormap: 'cmapx' (built-in MATLAB-rainbow approx, "
+                         "default), a PATH to a MATLAB cmapx.mat (Nx3, e.g. $CMAPX for the real "
+                         "greens), 'Spectral', or any matplotlib name.")
     ap.add_argument('--dln-white', dest='dln_white', type=int, default=0, metavar='N',
                     help='whiten the central N bands of the dVsv colormap (around 0), so near-zero '
                          'variation reads as white. Try 2. 0 = off. Works with any --dvsv-cmap '
@@ -1883,7 +1896,7 @@ def main():
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=_sig2(args.vs_smooth),
               dln_smooth=_sig2(args.dln_smooth), dln_ncolors=args.dln_ncolors,
-              abs_ncolors=args.abs_ncolors, dln_white=args.dln_white,
+              abs_ncolors=args.abs_ncolors, dln_white=args.dln_white, abs_cmap=args.abs_cmap,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
