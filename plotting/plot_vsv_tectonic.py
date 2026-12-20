@@ -58,6 +58,16 @@ def main():
     ap.add_argument('--npts', type=int, default=200)
     ap.add_argument('--sigma', type=float, default=1.25)
     ap.add_argument('--ncolors', type=int, default=32)
+    ap.add_argument('--abs-cmap', dest='abs_cmap', default=None,
+                    help="absolute-field colormap override: a cmapx.mat path ($CMAPX), 'Spectral', "
+                         "or any matplotlib name (default: the field's convention)")
+    ap.add_argument('--rel-cmap', dest='rel_cmap', default='RdBu',
+                    help='variation (dln) colormap: RdBu (default) or Spectral etc. (blue = +)')
+    ap.add_argument('--dln-skip', dest='dln_skip', type=float, default=0.0,
+                    help='drop the central FRAC each side of 0 in the variation colormap '
+                         '(e.g. 0.10 trims Spectral pale yellow-green centre)')
+    ap.add_argument('--coast-buffer', dest='coast_buffer', type=float, default=0.0,
+                    help='keep the field this many km offshore past the coast (e.g. 15); 0 = at the coast')
     ap.add_argument('--min-ndat', type=int, default=35)
     ap.add_argument('--max-dist', type=float, default=0.5)
     ap.add_argument('--out', default='vsv_tectonic.png')
@@ -138,14 +148,22 @@ def main():
             ref = np.nanmean(v[dom_nodes]) if dom_nodes is not None else np.nanmean(v_sm)
             v_wa = (v_wa / ref - 1.0) * 100.0; v_sm = (v_sm / ref - 1.0) * 100.0
             vmin, vmax = -clim_rel, clim_rel
-            cmap = _cmap('RdBu', args.ncolors)
+            if args.dln_skip and args.dln_skip > 0:        # Spectral etc. with the pale centre trimmed
+                from matplotlib.colors import ListedColormap
+                _b = matplotlib.colormaps[args.rel_cmap]
+                _nd = args.ncolors; _h = _nd // 2
+                cmap = ListedColormap(np.vstack([
+                    _b(np.linspace(0.0, 0.5 - args.dln_skip, _h)),
+                    _b(np.linspace(0.5 + args.dln_skip, 1.0, _nd - _h))]), name='dln_skip')
+            else:
+                cmap = _cmap(args.rel_cmap, args.ncolors)
         elif args.field=='xi':
             vmin,vmax = 0.85, 1.15
             cmap = _cmap(cmapname, args.ncolors)
         else:
             med,std = np.nanmedian(v_sm), np.nanstd(v_sm)
             vmin,vmax = med-args.sigma*std, med+args.sigma*std
-            cmap = _cmap(cmapname, args.ncolors)
+            cmap = _cmap(args.abs_cmap or cmapname, args.ncolors)
 
         # Optional filled tectonic UNDER the velocity
         if args.overlay=='filled':
@@ -157,13 +175,16 @@ def main():
                                   method=args.interp, npts=args.npts,
                                   all_lon=Lon_wa, all_lat=Lat_wa,
                                   ndat=ndat_wa, ndat_min=args.min_ndat,
-                                  max_dist=args.max_dist)
+                                  max_dist=args.max_dist,
+                                  wa_buffer_km=args.coast_buffer,
+                                  zorder=5.5 if args.coast_buffer > 0 else 2)
         else:
             Ls, As, Vs = (Lon_sm, Lat_sm, v_sm) if fp is not None else (Lon_wa, Lat_wa, v_wa)
             im = _plot_scatter(ax, Ls, As, Vs, cmap, vmin, vmax, s=120)
 
-        # Ocean mask + coastline ON TOP of velocity (grey ocean hides offshore)
-        _add_states_ocean(ax)
+        # Ocean mask + coastline ON TOP of velocity (grey ocean hides offshore).
+        # With --coast-buffer, drop the ocean under the field (z=1) so the offshore strip shows.
+        _add_states_ocean(ax, ocean_z=1 if args.coast_buffer > 0 else 5)
         # Tectonic OUTLINES on top (between velocity and ocean-edge)
         if args.overlay in ('outlines', 'both'):
             add_tectonic_outlines(ax, lw=0.4, alpha=0.65 if args.overlay == 'outlines' else 0.35,

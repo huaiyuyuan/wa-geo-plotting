@@ -56,13 +56,19 @@ def _load_wa():
     except Exception as e:
         print(f"WARNING: WA polygon load failed: {e}")
 
-def _mask_grid_to_wa(GLON, GLAT, GVAL):
-    """NaN grid cells outside WA polygon."""
+def _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=0.0):
+    """NaN grid cells outside WA polygon, optionally kept out to buffer_km offshore."""
     _load_wa()
     if _WA_PATH is None:
         return GVAL
+    path = _WA_PATH
+    if buffer_km and buffer_km > 0 and _WA_POLY is not None:
+        from matplotlib.path import Path as _Path
+        g = _WA_POLY.buffer(buffer_km / 111.0)               # ~deg; grows the coast seaward
+        geom = max(g.geoms, key=lambda p: p.area) if hasattr(g, 'geoms') else g
+        path = _Path(np.asarray(geom.exterior.coords))
     pts = np.column_stack([GLON.ravel(), GLAT.ravel()])
-    inside = _WA_PATH.contains_points(pts)
+    inside = path.contains_points(pts)
     GVAL[~inside.reshape(GLON.shape)] = np.nan
     return GVAL
 
@@ -117,10 +123,10 @@ def _make_ax(fig, rect, extent=None):
             ax.set_xlim(extent[0], extent[1]); ax.set_ylim(extent[2], extent[3])
     return ax
 
-def _add_states_ocean(ax, ocean='lightgrey', states='lightgrey'):
+def _add_states_ocean(ax, ocean='lightgrey', states='lightgrey', ocean_z=5):
     """Add ocean + non-WA states overlay (for scatter panels); grey by default."""
     if not _HAS_CARTOPY: return
-    ax.add_feature(cfeature.OCEAN, facecolor=ocean, zorder=5)
+    ax.add_feature(cfeature.OCEAN, facecolor=ocean, zorder=ocean_z)
     try:
         import cartopy.io.shapereader as shpreader
         shp = shpreader.natural_earth('50m', 'cultural', 'admin_1_states_provinces')
@@ -195,7 +201,7 @@ def _interp_to_grid(lon, lat, val, npts=200,
 def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                  method='rbf', npts=200,
                  all_lon=None, all_lat=None, ndat=None, ndat_min=0,
-                 max_dist=0.5, edge_fade=0.0):
+                 max_dist=0.5, edge_fade=0.0, wa_buffer_km=0.0, zorder=2):
     GLON, GLAT, GVAL = _interp_to_grid(lon, lat, val, npts, method=method)
     if edge_fade and edge_fade > 0:
         # Soft coverage edge: instead of a hard NaN cut at max_dist, fade alpha from 1
@@ -209,14 +215,14 @@ def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                                all_lon if all_lon is not None else lon,
                                all_lat if all_lat is not None else lat,
                                ndat, ndat_min)
-        GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL)
+        GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km)
         from matplotlib.colors import Normalize
         norm = Normalize(vmin, vmax)
         rgba = cmap(norm(np.where(np.isfinite(GVAL), GVAL, vmin)))
         a = alpha.copy(); a[~np.isfinite(GVAL)] = 0.0
         rgba[..., 3] = a
         ext = [float(GLON.min()), float(GLON.max()), float(GLAT.min()), float(GLAT.max())]
-        ikw = dict(extent=ext, origin='lower', zorder=2, interpolation='bilinear')
+        ikw = dict(extent=ext, origin='lower', zorder=zorder, interpolation='bilinear')
         if _HAS_CARTOPY:
             ikw['transform'] = ccrs.PlateCarree()
         ax.imshow(rgba, **ikw)
@@ -228,8 +234,8 @@ def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                            all_lon if all_lon is not None else lon,
                            all_lat if all_lat is not None else lat,
                            ndat, ndat_min)
-    GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL)
-    kw = dict(cmap=cmap, vmin=vmin, vmax=vmax, zorder=2, shading='auto')
+    GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km)
+    kw = dict(cmap=cmap, vmin=vmin, vmax=vmax, zorder=zorder, shading='auto')
     if _HAS_CARTOPY:
         im = ax.pcolormesh(GLON, GLAT, GVAL, transform=ccrs.PlateCarree(), **kw)
     else:
@@ -264,12 +270,13 @@ def _cmap(name, n=32):
     A path to a MATLAB .mat colormap (first Nx3 array, e.g. cmapx.mat) loads that colormap -- the
     rainbow used for absolute Vsv on the v3c maps (warm = slow, red low -> blue high)."""
     if isinstance(name, str) and name.endswith('.mat') and os.path.isfile(name):
-        from matplotlib.colors import ListedColormap
+        from matplotlib.colors import LinearSegmentedColormap   # smooth (not coarse ListedColormap)
         from scipy.io import loadmat
         for _k, _v in loadmat(name).items():
             _v = np.asarray(_v)
             if not _k.startswith('__') and _v.ndim == 2 and _v.shape[1] == 3:
-                return ListedColormap(_v.astype(float), name='cmapx')
+                cm = LinearSegmentedColormap.from_list('cmapx_mat', _v.astype(float), N=256)
+                return cm.resampled(n) if (n and n > 0) else cm
     if name in DIVERGING and (DIV_GAP > 0 or DIV_WHITE > 0):
         from matplotlib.colors import ListedColormap
         base = matplotlib.colormaps[name]
