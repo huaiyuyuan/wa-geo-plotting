@@ -108,8 +108,17 @@ def plot_one(sec, A, B, a, scale):
         lims['err'] = (0.0, float(np.nanpercentile(both('err'), 90)))
     _nd = a.dln_ncolors or a.ncolors
     _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
-    _relcm = px._cmap(a.dvsv_cmap, _nd) if a.dvsv_cmap in _CUSTOM else \
-        matplotlib.colormaps[a.dvsv_cmap].resampled(_nd)
+    if a.dln_skip and a.dln_skip > 0:                   # drop central pale band (twin of abs-skip)
+        from matplotlib.colors import ListedColormap
+        _route = ('RdBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r')
+        _base = px._cmap(a.dvsv_cmap, 256) if a.dvsv_cmap in _route else matplotlib.colormaps[a.dvsv_cmap]
+        _h = _nd // 2
+        _cols = np.vstack([_base(np.linspace(0.0, 0.5 - a.dln_skip, _h)),
+                           _base(np.linspace(0.5 + a.dln_skip, 1.0, _nd - _h))])
+        _relcm = ListedColormap(_cols, name='dln_skip')
+    else:
+        _relcm = px._cmap(a.dvsv_cmap, _nd) if a.dvsv_cmap in _CUSTOM else \
+            matplotlib.colormaps[a.dvsv_cmap].resampled(_nd)
     if a.dln_white and a.dln_white > 0:                 # whiten the central N bands around 0
         from matplotlib.colors import ListedColormap
         _rc = _relcm(np.linspace(0, 1, _nd))
@@ -258,6 +267,9 @@ def main():
                     help="dVsv colormap: rwb (red-white-blue), RdBu, jet_r, ...")
     ap.add_argument('--dln-ncolors', type=int, default=None,
                     help='bands for the dVsv panel (default follows --ncolors)')
+    ap.add_argument('--dln-skip', type=float, default=0.0,
+                    help='drop the central FRAC of the dVsv colormap each side of 0 (twin of '
+                         '--abs-skip); e.g. 0.10 trims Spectral pale yellow-green centre')
     ap.add_argument('--dln-white', type=int, default=0,
                     help='whiten the central N bands of the dVsv colormap (around 0)')
     ap.add_argument('--dln-smooth', type=float, nargs='+', default=[0.0],
