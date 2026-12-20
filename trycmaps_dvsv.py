@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Throwaway: render ONE section's dVsv panel with several candidate colormaps as
-stacked panels, so HY can pick. Reuses plot_xsection's own sampling + colormap code.
+"""Throwaway: render ONE section's dVsv panel with many candidate colormaps (and
+centre-colour variants: white / light-yellow / light-green) stacked, so HY can pick.
+Reuses plot_xsection's own sampling + colormap code.
 
 Run from the repo root on d204403 (after `source env_stage6.sh`):
-    python3 trycmaps_dvsv.py $A/v4/Fvs.v4.iter.2.Z.npz
+    python3 trycmaps_dvsv.py $A/v4/Fvs.v4.iter.2.Z.npz L3
 Optional: 2nd arg = section label (default L3), 3rd arg = output png.
-Matches the tuned look: Yilgarn-ref dVsv, 15 colours (white centred on 0),
-depth-only smoothing (6,1), clim +-6%.
+Yilgarn-ref dVsv, 15 colours (centre band on 0), depth-only smoothing (6,1), +/-6%.
 """
 import os
 import sys
@@ -19,7 +19,7 @@ from matplotlib.colors import ListedColormap
 _ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_ROOT, 'plotting'))
 sys.path.insert(0, os.path.join(_ROOT, 'basemap'))
-import plot_xsection as px                      # sets up config/basemap paths on import
+import plot_xsection as px
 from domains import Domains
 
 MODEL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get('A', '.'),
@@ -28,15 +28,32 @@ LABEL = sys.argv[2] if len(sys.argv) > 2 else 'L3'
 SECF = 'data/sections/l3456.txt'
 OUT = sys.argv[3] if len(sys.argv) > 3 else f'figures/v4_trycmaps/{LABEL}_dvsv_cmaps.png'
 
-NCOL = 15          # odd -> one white band lands exactly on 0
+NCOL = 15
 CLIM = 6.0
-SMOOTH = (1.0, 6.0)  # (horizontal axis0, vertical axis1) grid cells = "VERT 6 HORIZ 1"
-
-# candidate colormaps, each oriented so blue = fast (+dVsv), red = slow (-dVsv)
-CMAPS = ['rwb', 'RdBu', 'seismic_r', 'coolwarm_r', 'bwr_r', 'gmt_polar']
+SMOOTH = (1.0, 6.0)                       # (horizontal axis0, vertical axis1) cells
 _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
 
-# --- load model + Yilgarn reference mean (per depth) ---
+WHT = (1.00, 1.00, 1.00)
+YEL = (1.00, 0.97, 0.68)                  # light yellow centre
+GRN = (0.80, 0.95, 0.76)                  # light green centre
+# (base colormap oriented blue=fast/red=slow, centre colour or None=keep map's own, label)
+SPECS = [
+    ('rwb',        WHT, 'white'),
+    ('RdBu',       WHT, 'white'),
+    ('seismic_r',  WHT, 'white'),
+    ('coolwarm_r', WHT, 'white'),
+    ('bwr_r',      WHT, 'white'),
+    ('gmt_polar',  WHT, 'white'),
+    ('RdYlBu_r',   None, "own (yellow centre)"),
+    ('Spectral_r', None, "own"),
+    ('PuOr_r',     WHT, 'white'),
+    ('seismic_r',  YEL, 'light-yellow'),
+    ('seismic_r',  GRN, 'light-green'),
+    ('RdBu',       YEL, 'light-yellow'),
+    ('RdBu',       GRN, 'light-green'),
+]
+
+# --- model + Yilgarn ref ---
 d = px._load_fvs(MODEL, 'model')
 D = Domains(px._resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', None))
 dnode = {'Lon': d['Lon'], 'Lat': d['Lat']}
@@ -46,47 +63,43 @@ mask = D.node_mask(dnode, 'yilgarn')
 ref = np.nanmean(d['Vsv'][mask], axis=0)
 print(f"Yilgarn ref = {int(mask.sum())} nodes")
 
-# --- section coords from the list ---
+# --- section ---
 lat1 = lon1 = lat2 = lon2 = None
 for line in open(SECF):
     p = line.split()
     if len(p) >= 5 and p[4] == LABEL:
-        lat1, lon1, lat2, lon2 = map(float, p[:4])
-        break
+        lat1, lon1, lat2, lon2 = map(float, p[:4]); break
 if lat1 is None:
     sys.exit(f"section {LABEL} not found in {SECF}")
-
 plat, plon, dist = px._great_circle_path(lat1, lon1, lat2, lon2, 0.08)
 vsv_p = px._sample_profile(d['Lon'], d['Lat'], d['Vsv'], plon, plat)
-dln = (vsv_p - ref[None, :]) / ref[None, :] * 100.0
-dln = px._nan_gauss(dln, SMOOTH)
+dln = px._nan_gauss((vsv_p - ref[None, :]) / ref[None, :] * 100.0, SMOOTH)
 z = d['z']
 Dm, Zm = np.meshgrid(dist, z, indexing='ij')
 Zdln = np.ma.array(dln, mask=~np.isfinite(dln))
 
 
-def build_cmap(name):
-    cm = px._cmap(name, NCOL) if name in _CUSTOM else matplotlib.colormaps[name].resampled(NCOL)
+def build_cmap(base, centre):
+    cm = px._cmap(base, NCOL) if base in _CUSTOM else matplotlib.colormaps[base].resampled(NCOL)
     rc = cm(np.linspace(0, 1, NCOL))
-    c0 = max((NCOL - 1) // 2, 0)
-    rc[c0:c0 + 1] = (1, 1, 1, 1)                 # whiten the single central band (on 0)
-    return ListedColormap(rc, name=name + '_w')
+    if centre is not None:
+        c0 = max((NCOL - 1) // 2, 0)
+        rc[c0:c0 + 1] = (*centre, 1.0)
+    return ListedColormap(rc, name=f'{base}_c')
 
 
-fig, axes = plt.subplots(len(CMAPS), 1, figsize=(12, 2.0 * len(CMAPS)), squeeze=False)
 lv = np.linspace(-CLIM, CLIM, NCOL + 1)
-for ax, name in zip(axes[:, 0], CMAPS):
-    im = ax.contourf(Dm, Zm, Zdln, levels=lv, cmap=build_cmap(name), extend='both', antialiased=True)
-    ax.set_ylim(60, 0)
-    ax.set_xlim(0, dist[-1])
-    ax.set_ylabel('Depth (km)')
-    ax.set_title(f"--dvsv-cmap {name}", loc='left', fontsize=10, fontweight='bold')
-    cb = plt.colorbar(im, ax=ax, pad=0.01, fraction=0.025)
-    cb.set_label('dVsv (%)')
+fig, axes = plt.subplots(len(SPECS), 1, figsize=(12, 1.7 * len(SPECS)), squeeze=False)
+for ax, (base, centre, cname) in zip(axes[:, 0], SPECS):
+    im = ax.contourf(Dm, Zm, Zdln, levels=lv, cmap=build_cmap(base, centre),
+                     extend='both', antialiased=True)
+    ax.set_ylim(60, 0); ax.set_xlim(0, dist[-1]); ax.set_ylabel('Depth')
+    ax.set_title(f"--dvsv-cmap {base}   | centre: {cname}", loc='left', fontsize=10, fontweight='bold')
+    plt.colorbar(im, ax=ax, pad=0.01, fraction=0.025).set_label('dVsv (%)')
 axes[-1, 0].set_xlabel('Distance along profile (km)')
-fig.suptitle(f"{LABEL} dVsv colormap trial  (Yilgarn ref, {NCOL} colours, white on 0, +/-{CLIM:.0f}%)",
+fig.suptitle(f"{LABEL} dVsv colormap trial  (Yilgarn ref, {NCOL} colours, +/-{CLIM:.0f}%)",
              fontweight='bold')
-fig.tight_layout(rect=(0, 0, 1, 0.98))
+fig.tight_layout(rect=(0, 0, 1, 0.99))
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-fig.savefig(OUT, dpi=130)
+fig.savefig(OUT, dpi=120)
 print("Saved:", OUT)
