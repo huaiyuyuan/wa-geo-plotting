@@ -47,10 +47,10 @@ SPECS = [
     ('RdBu',       0.12, 'skip pale centre'),
     ('coolwarm_r', 0.00, 'natural (muted centre)'),
     ('bwr_r',      0.12, 'skip pale centre'),
-    ('rwb',        0.00, 'natural'),
-    ('gmt_polar',  0.00, 'natural'),
-    ('RdYlBu_r',   0.00, 'natural (yellow centre)'),
-    ('Spectral_r', 0.00, 'natural'),
+    ('rwb',         0.00, 'natural'),
+    ('gmt_polar_r', 0.00, 'natural'),
+    ('RdYlBu',      0.00, 'natural (yellow centre)'),
+    ('Spectral',    0.00, 'natural'),
 ]
 
 # --- model + Yilgarn ref ---
@@ -80,7 +80,8 @@ Zdln = np.ma.array(dln, mask=~np.isfinite(dln))
 
 
 def build_cmap(base, skip):
-    cm = px._cmap(base, 256) if base in _CUSTOM else matplotlib.colormaps[base]
+    _route = ('RdBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r')  # others: matplotlib natural
+    cm = px._cmap(base, 256) if base in _route else matplotlib.colormaps[base]
     if skip and skip > 0:                        # drop the central pale band (no white middle)
         half = NCOL // 2
         cols = np.vstack([cm(np.linspace(0.0, 0.5 - skip, half)),
