@@ -37,20 +37,13 @@ CLIM = 6.0
 SMOOTH = (1.0, 6.0)                       # (horizontal axis0, vertical axis1) cells
 _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
 
-# NO forced white band. (base oriented blue=fast/red=slow, skip-fraction of the pale centre, label)
-# skip 0 = the colormap's natural centre; skip>0 drops the central pale/white band so saturated
-# red meets saturated blue with only a thin transition (diverging analog of --abs-skip).
+# Spectral, oriented blue=fast/red=slow. skip = fraction of the central pale (yellow-green)
+# band dropped, so more yellow is removed as skip grows.
 SPECS = [
-    ('seismic_r',  0.00, 'natural'),
-    ('seismic_r',  0.12, 'skip pale centre'),
-    ('RdBu',       0.00, 'natural'),
-    ('RdBu',       0.12, 'skip pale centre'),
-    ('coolwarm_r', 0.00, 'natural (muted centre)'),
-    ('bwr_r',      0.12, 'skip pale centre'),
-    ('rwb',         0.00, 'natural'),
-    ('gmt_polar_r', 0.00, 'natural'),
-    ('RdYlBu',      0.00, 'natural (yellow centre)'),
-    ('Spectral',    0.00, 'natural'),
+    ('Spectral', 0.00, 'natural'),
+    ('Spectral', 0.04, 'less yellow (~1 band)'),
+    ('Spectral', 0.07, 'less yellow (~2 bands)'),
+    ('Spectral', 0.10, 'less yellow (~3 bands)'),
 ]
 
 # --- model + Yilgarn ref ---
