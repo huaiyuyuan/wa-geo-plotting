@@ -28,29 +28,25 @@ LABEL = sys.argv[2] if len(sys.argv) > 2 else 'L3'
 SECF = 'data/sections/l3456.txt'
 OUT = sys.argv[3] if len(sys.argv) > 3 else f'figures/v4_trycmaps/{LABEL}_dvsv_cmaps.png'
 
-NCOL = 15
+NCOL = 16
 CLIM = 6.0
 SMOOTH = (1.0, 6.0)                       # (horizontal axis0, vertical axis1) cells
 _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
 
-WHT = (1.00, 1.00, 1.00)
-YEL = (1.00, 0.97, 0.68)                  # light yellow centre
-GRN = (0.80, 0.95, 0.76)                  # light green centre
-# (base colormap oriented blue=fast/red=slow, centre colour or None=keep map's own, label)
+# NO forced white band. (base oriented blue=fast/red=slow, skip-fraction of the pale centre, label)
+# skip 0 = the colormap's natural centre; skip>0 drops the central pale/white band so saturated
+# red meets saturated blue with only a thin transition (diverging analog of --abs-skip).
 SPECS = [
-    ('rwb',        WHT, 'white'),
-    ('RdBu',       WHT, 'white'),
-    ('seismic_r',  WHT, 'white'),
-    ('coolwarm_r', WHT, 'white'),
-    ('bwr_r',      WHT, 'white'),
-    ('gmt_polar',  WHT, 'white'),
-    ('RdYlBu_r',   None, "own (yellow centre)"),
-    ('Spectral_r', None, "own"),
-    ('PuOr_r',     WHT, 'white'),
-    ('seismic_r',  YEL, 'light-yellow'),
-    ('seismic_r',  GRN, 'light-green'),
-    ('RdBu',       YEL, 'light-yellow'),
-    ('RdBu',       GRN, 'light-green'),
+    ('seismic_r',  0.00, 'natural'),
+    ('seismic_r',  0.12, 'skip pale centre'),
+    ('RdBu',       0.00, 'natural'),
+    ('RdBu',       0.12, 'skip pale centre'),
+    ('coolwarm_r', 0.00, 'natural (muted centre)'),
+    ('bwr_r',      0.12, 'skip pale centre'),
+    ('rwb',        0.00, 'natural'),
+    ('gmt_polar',  0.00, 'natural'),
+    ('RdYlBu_r',   0.00, 'natural (yellow centre)'),
+    ('Spectral_r', 0.00, 'natural'),
 ]
 
 # --- model + Yilgarn ref ---
@@ -79,22 +75,24 @@ Dm, Zm = np.meshgrid(dist, z, indexing='ij')
 Zdln = np.ma.array(dln, mask=~np.isfinite(dln))
 
 
-def build_cmap(base, centre):
-    cm = px._cmap(base, NCOL) if base in _CUSTOM else matplotlib.colormaps[base].resampled(NCOL)
-    rc = cm(np.linspace(0, 1, NCOL))
-    if centre is not None:
-        c0 = max((NCOL - 1) // 2, 0)
-        rc[c0:c0 + 1] = (*centre, 1.0)
-    return ListedColormap(rc, name=f'{base}_c')
+def build_cmap(base, skip):
+    cm = px._cmap(base, 256) if base in _CUSTOM else matplotlib.colormaps[base]
+    if skip and skip > 0:                        # drop the central pale band (no white middle)
+        half = NCOL // 2
+        cols = np.vstack([cm(np.linspace(0.0, 0.5 - skip, half)),
+                          cm(np.linspace(0.5 + skip, 1.0, NCOL - half))])
+    else:
+        cols = cm(np.linspace(0, 1, NCOL))
+    return ListedColormap(cols, name=f'{base}_c')
 
 
 lv = np.linspace(-CLIM, CLIM, NCOL + 1)
 fig, axes = plt.subplots(len(SPECS), 1, figsize=(12, 1.7 * len(SPECS)), squeeze=False)
-for ax, (base, centre, cname) in zip(axes[:, 0], SPECS):
-    im = ax.contourf(Dm, Zm, Zdln, levels=lv, cmap=build_cmap(base, centre),
+for ax, (base, skip, cname) in zip(axes[:, 0], SPECS):
+    im = ax.contourf(Dm, Zm, Zdln, levels=lv, cmap=build_cmap(base, skip),
                      extend='both', antialiased=True)
     ax.set_ylim(60, 0); ax.set_xlim(0, dist[-1]); ax.set_ylabel('Depth')
-    ax.set_title(f"--dvsv-cmap {base}   | centre: {cname}", loc='left', fontsize=10, fontweight='bold')
+    ax.set_title(f"--dvsv-cmap {base}   | {cname}", loc='left', fontsize=10, fontweight='bold')
     plt.colorbar(im, ax=ax, pad=0.01, fraction=0.025).set_label('dVsv (%)')
 axes[-1, 0].set_xlabel('Distance along profile (km)')
 fig.suptitle(f"{LABEL} dVsv colormap trial  (Yilgarn ref, {NCOL} colours, +/-{CLIM:.0f}%)",
