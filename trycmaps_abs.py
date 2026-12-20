@@ -19,13 +19,16 @@ sys.path.insert(0, os.path.join(_ROOT, 'plotting'))
 sys.path.insert(0, os.path.join(_ROOT, 'basemap'))
 import plot_xsection as px
 
-MODEL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get('A', '.'),
-                                                           'v4/Fvs.v4.iter.2.Z.npz')
-LABEL = sys.argv[2] if len(sys.argv) > 2 else 'L3'
-SECF = 'data/sections/l3456.txt'
-OUT = sys.argv[3] if len(sys.argv) > 3 else f'figures/v4_trycmaps/{LABEL}_abs_cmaps.png'
-
+_argv = sys.argv[1:]
 NCOL = 20
+for _f in ('--ncolors', '--abs-ncolors', '-n'):      # optional colour-count flag, anywhere
+    if _f in _argv:
+        _i = _argv.index(_f); NCOL = int(_argv[_i + 1]); del _argv[_i:_i + 2]
+MODEL = _argv[0] if len(_argv) > 0 else os.path.join(os.environ.get('A', '.'),
+                                                     'v4/Fvs.v4.iter.2.Z.npz')
+LABEL = _argv[1] if len(_argv) > 1 else 'L3'
+SECF = 'data/sections/l3456.txt'
+OUT = _argv[2] if len(_argv) > 2 else f'figures/v4_trycmaps/{LABEL}_abs_cmaps.png'
 VMIN, VMAX = 3.4, 4.6
 
 CMAPX = os.environ.get('CMAPX')
