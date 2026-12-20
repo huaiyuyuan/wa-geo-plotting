@@ -805,7 +805,7 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
                  clim_xi=5.0, div_gap=None, div_white=None, clim_diff=4.0, vlim=None,
                  panels=None, var_ref='model', allprof_vsv_ref=None, allprof_xi_ref=None,
                  smooth=False, geol_tag='', vs_smooth=0.0, dln_smooth=0.0,
-                 dln_ncolors=None, abs_ncolors=None, dln_white=0, abs_cmap='cmapx',
+                 dln_ncolors=None, abs_ncolors=None, dln_white=0, dln_skip=0.0, abs_cmap='cmapx',
                  xi_gap=None, xi_cmap='rwb',
                  dvsv_cmap='RdBu', xi2_d=None, xi2_label='model 2', xi_label='',
                  xi_diff_lim=0.05, no_title=False):
@@ -1011,8 +1011,17 @@ def plot_section(d, lat1, lon1, lat2, lon2, label,
     if 'rel' in rows:
         _nd = dln_ncolors if dln_ncolors else ncd      # band the dVsv panel only, abs stays smooth
         _CUSTOM = ('RdBu', 'RdYlBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r', 'Spectral')
-        _relcm = _cmap(dvsv_cmap, _nd) if dvsv_cmap in _CUSTOM else \
-            matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # jet_r (MATLAB) / rwb (red-white-blue)
+        if dln_skip and dln_skip > 0:                        # drop central pale band (twin of abs-skip)
+            from matplotlib.colors import ListedColormap
+            _route = ('RdBu', 'rwb', 'rgb', 'cmapx', 'gmt_polar', 'gmt_polar_r')
+            _base = _cmap(dvsv_cmap, 256) if dvsv_cmap in _route else matplotlib.colormaps[dvsv_cmap]
+            _h = _nd // 2
+            _cols = np.vstack([_base(np.linspace(0.0, 0.5 - dln_skip, _h)),
+                               _base(np.linspace(0.5 + dln_skip, 1.0, _nd - _h))])
+            _relcm = ListedColormap(_cols, name='dln_skip')
+        else:
+            _relcm = _cmap(dvsv_cmap, _nd) if dvsv_cmap in _CUSTOM else \
+                matplotlib.colormaps[dvsv_cmap].resampled(_nd)   # jet_r / rwb
         if dln_white and int(dln_white) > 0:                 # whiten the central N bands around 0
             from matplotlib.colors import ListedColormap
             _cols = _relcm(np.linspace(0, 1, _nd))
@@ -1577,6 +1586,10 @@ def main():
                     help="absolute Vsv panel colormap: 'cmapx' (built-in MATLAB-rainbow approx, "
                          "default), a PATH to a MATLAB cmapx.mat (Nx3, e.g. $CMAPX for the real "
                          "greens), 'Spectral', or any matplotlib name.")
+    ap.add_argument('--dln-skip', dest='dln_skip', type=float, default=0.0, metavar='FRAC',
+                    help='drop the central FRAC of the dVsv colormap on each side of 0 (the '
+                         'diverging twin of --abs-skip), e.g. 0.10 trims the pale yellow-green '
+                         'centre of Spectral. 0 = off.')
     ap.add_argument('--dln-white', dest='dln_white', type=int, default=0, metavar='N',
                     help='whiten the central N bands of the dVsv colormap (around 0), so near-zero '
                          'variation reads as white. Try 2. 0 = off. Works with any --dvsv-cmap '
@@ -1896,7 +1909,8 @@ def main():
               clim_diff=args.clim_diff, vlim=args.vlim, var_ref=args.var_ref,
               smooth=(args.field_style == 'smooth'), geol_tag=geol_tag, vs_smooth=_sig2(args.vs_smooth),
               dln_smooth=_sig2(args.dln_smooth), dln_ncolors=args.dln_ncolors,
-              abs_ncolors=args.abs_ncolors, dln_white=args.dln_white, abs_cmap=args.abs_cmap,
+              abs_ncolors=args.abs_ncolors, dln_white=args.dln_white, dln_skip=args.dln_skip,
+              abs_cmap=args.abs_cmap,
               xi_gap=args.xi_gap, xi_cmap=args.xi_cmap, dvsv_cmap=args.dvsv_cmap,
               xi2_d=_xi2_d, xi2_label=_xi2_label, xi_label=args.xi_label,
               xi_diff_lim=args.xi_diff_lim, no_title=args.no_title,
