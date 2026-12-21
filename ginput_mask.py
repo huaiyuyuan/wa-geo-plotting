@@ -43,6 +43,24 @@ else:
         _BK_ERRS.append(f"WebAgg: {str(_e).splitlines()[0]}")
 
 
+def _load_stations(path):
+    """Return (lon, lat) from a station file: CSV with Latitude/Longitude headers, or plain
+    two-column text in either order (WA lon is positive ~110-132, lat negative)."""
+    with open(path) as f:
+        head = f.readline()
+    if ',' in head and ('atitude' in head.lower() or 'ongitude' in head.lower()):
+        rows = np.genfromtxt(path, delimiter=',', names=True)
+        nm = {n.lower(): n for n in rows.dtype.names}
+        latc = next(nm[k] for k in nm if k.startswith('lat'))
+        lonc = next(nm[k] for k in nm if k.startswith('lon'))
+        return np.asarray(rows[lonc], float), np.asarray(rows[latc], float)
+    arr = np.loadtxt(path, comments='#')
+    c0, c1 = arr[:, 0], arr[:, 1]
+    if np.nanmedian(c1) > 0 and np.nanmedian(c0) < 0:   # lat first
+        return c1, c0
+    return c0, c1                                        # assume lon first
+
+
 def chaikin(P, iters=3):
     """Corner-cutting smoothing of a CLOSED polygon (robust, scale-free)."""
     P = np.asarray(P, float)
@@ -70,6 +88,12 @@ def main():
     ap.add_argument('--vlim', nargs=2, type=float, default=None)
     ap.add_argument('--out-poly', default='mask_smoothed.txt')
     ap.add_argument('--out-png', default='mask_preview.png')
+    ap.add_argument('--stations', default=os.environ.get('WA_STATIONS'),
+                    help='station file (CSV Lat/Lon or two-col text); default $WA_STATIONS')
+    ap.add_argument('--prev-mask', dest='prev_mask', default=None,
+                    help='previous mask/clip polygon (lon lat) to show as a reference line')
+    ap.add_argument('--sections', default=None,
+                    help='section list (lat1 lon1 lat2 lon2 label) to overlay as reference lines')
     a = ap.parse_args()
 
     print(f"DISPLAY={os.environ.get('DISPLAY', '') or '(not set)'}")
@@ -105,6 +129,28 @@ def main():
                 ax.plot(ln[:, 0], ln[:, 1], color='0.35', lw=0.4, zorder=5)
         except Exception:
             pass
+        if a.sections:                         # profile/section lines
+            try:
+                for line in open(a.sections):
+                    p = line.split()
+                    if not line.startswith('#') and len(p) >= 4:
+                        la1, lo1, la2, lo2 = map(float, p[:4])
+                        ax.plot([lo1, lo2], [la1, la2], 'b-', lw=1.0, zorder=7)
+            except Exception as e:
+                print(f"  (sections skipped: {e})")
+        if a.prev_mask:                        # previous mask boundary as a reference line
+            try:
+                pm = np.loadtxt(a.prev_mask, comments='#', usecols=(0, 1))
+                ax.plot(pm[:, 0], pm[:, 1], 'm--', lw=1.4, zorder=7, label='previous mask')
+            except Exception as e:
+                print(f"  (prev-mask skipped: {e})")
+        if a.stations:                         # station markers
+            try:
+                slon, slat = _load_stations(a.stations)
+                ax.scatter(slon, slat, s=18, marker='^', facecolor='none',
+                           edgecolor='k', linewidths=0.6, zorder=8, label='stations')
+            except Exception as e:
+                print(f"  (stations skipped: {e})")
 
     fig, ax = plt.subplots(figsize=(10, 11))
     pm = ax.pcolormesh(GLON, GLAT, GVAL, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto', zorder=1)
