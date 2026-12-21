@@ -1108,7 +1108,7 @@ def _name_by_orientation(sections):
 
 
 def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
-                     tect_npz=None, bnd_npz=None):
+                     tect_npz=None, bnd_npz=None, poly_mode=False, poly_labels=None):
     """Pick sections on the profile-location map (Albers, 2022 tectonic-map colours,
     crustal boundaries, unit names, stations; ref_sections dashed for reference).
     Left click = start, left click = end (the great-circle line is drawn at once);
@@ -1182,6 +1182,8 @@ def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
     ax.set_extent([Lon.min() - 0.5, Lon.max() + 0.5, Lat.min() - 0.5, Lat.max() + 0.5], crs=tr)
 
     pts, arts, done = [], [], {'ok': False}
+    cur, polys, poly_arts = [], [], []        # poly_mode: current vertices, finished lines, finished artists
+    _plab = list(poly_labels or [])
 
     def lonlat(x, y):
         return tr.transform_point(x, y, proj)                  # -> (lon, lat)
@@ -1240,18 +1242,88 @@ def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
         elif ev.key == 'escape':
             finish()
 
-    fig.canvas.mpl_connect('button_press_event', on_click)
-    fig.canvas.mpl_connect('key_press_event', on_key)
-    title()
-    print("\nPick: left click start, left click end (repeat); right click undoes; "
-          "Enter when done, Esc to quit.")
+    # ── multi-vertex (curved polyline) picking: same map, many clicks per line ──
+    def _plabel(i):
+        return _plab[i] if i < len(_plab) else f'P{i + 1}'
+
+    def title_poly():
+        ax.set_title("Pick CURVED lines: L-click each vertex;  'n' = next line;  "
+                     "right click = undo;  Enter = finish & save;  Esc = quit\n"
+                     f"lines done: {len(polys)}   current vertices: {len(cur)}", fontsize=10)
+        fig.canvas.draw_idle()
+
+    def on_click_poly(ev):
+        tb = getattr(fig.canvas, 'toolbar', None)
+        if ev.inaxes is not ax or (tb is not None and getattr(tb, 'mode', '')):
+            return                                             # zoom/pan active
+        if ev.button == 1:
+            lo, la = lonlat(ev.xdata, ev.ydata)
+            cur.append((lo, la))
+            art = [ax.plot(lo, la, 'o', color='b', ms=5, zorder=8, transform=tr)[0]]
+            if len(cur) >= 2:
+                art.append(ax.plot([cur[-2][0], lo], [cur[-2][1], la], '-',
+                                   color='b', lw=1.6, zorder=8, transform=tr)[0])
+            arts.append(art)
+            title_poly()
+        elif ev.button == 3 and cur:
+            cur.pop()
+            for a in arts.pop():
+                a.remove()
+            title_poly()
+
+    def _commit_cur():
+        if len(cur) < 2:
+            return
+        i = len(polys)
+        polys.append(list(cur))
+        lo = [v[0] for v in cur]; la = [v[1] for v in cur]
+        a = ax.plot(lo, la, '-', color='b', lw=2.4, zorder=9, transform=tr)
+        a.append(ax.text(lo[0], la[0], _plabel(i), fontsize=9, color='b', fontweight='bold',
+                         zorder=10, transform=tr, bbox=dict(fc='w', ec='none', alpha=0.7, pad=0.5)))
+        poly_arts.append(a)
+        print(f"  line {i + 1} ({_plabel(i)}): {len(cur)} vertices")
+        for seg in arts:                                       # clear interim dots/segments
+            for x in seg:
+                x.remove()
+        arts.clear(); cur.clear(); title_poly()
+
+    def on_key_poly(ev):
+        if ev.key in ('n', 'f'):
+            _commit_cur()
+        elif ev.key == 'enter':
+            _commit_cur(); done['ok'] = True; finish()
+        elif ev.key == 'escape':
+            finish()
+
+    if poly_mode:
+        fig.canvas.mpl_connect('button_press_event', on_click_poly)
+        fig.canvas.mpl_connect('key_press_event', on_key_poly)
+        title_poly()
+        print("\nPick CURVED lines: left-click each vertex; press 'n' to start the next line; "
+              "right click undoes the last vertex; Enter finishes & saves; Esc quits.")
+    else:
+        fig.canvas.mpl_connect('button_press_event', on_click)
+        fig.canvas.mpl_connect('key_press_event', on_key)
+        title()
+        print("\nPick: left click start, left click end (repeat); right click undoes; "
+              "Enter when done, Esc to quit.")
     try:
         plt.show(block=True)
     except KeyboardInterrupt:
         pass
     if not done['ok']:
         print("Picking cancelled - nothing saved.")
-        return []
+        return ([], []) if poly_mode else []
+    if poly_mode:
+        out = []
+        for i, verts in enumerate(polys):
+            lon = np.array([v[0] for v in verts]); lat = np.array([v[1] for v in verts])
+            out.append((_plabel(i), lon, lat))
+            print(f"  {_plabel(i)}: {len(lon)} vertices, "
+                  f"({lat[0]:.2f},{lon[0]:.2f}) -> ({lat[-1]:.2f},{lon[-1]:.2f})")
+        secs = [(lat[0], lon[0], lat[-1], lon[-1], lab) for lab, lon, lat in out]
+        plt.switch_backend('Agg')
+        return secs, out
     if len(pts) % 2:
         print("Odd number of clicks; dropping the last unpaired point.")
         pts.pop()
@@ -1317,6 +1389,26 @@ def _save_sections(sections, path):
         for lat1, lon1, lat2, lon2, lab in sections:
             f.write(f"{lat1:.4f} {lon1:.4f} {lat2:.4f} {lon2:.4f} {lab}\n")
     print(f"Saved sections: {path}")
+
+
+def _save_polylines(polys, path):
+    """polys: list of (label, lon_array, lat_array). Merge with an existing npz (same label
+    overwrites); write short/lon/lat object arrays."""
+    short, lons, lats = [], [], []
+    if os.path.isfile(path):
+        import shutil, time
+        shutil.copy2(path, f"{path}.bak.{time.strftime('%Y%m%d-%H%M%S')}")
+        z = np.load(path, allow_pickle=True)
+        short, lons, lats = list(z['short']), list(z['lon']), list(z['lat'])
+    for lab, lon, lat in polys:
+        if lab in short:
+            i = short.index(lab); lons[i], lats[i] = lon, lat
+        else:
+            short.append(lab); lons.append(lon); lats.append(lat)
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    np.savez(path, short=np.array(short, dtype=object),
+             lon=np.array(lons, dtype=object), lat=np.array(lats, dtype=object))
+    print(f"Saved {len(polys)} polyline(s) -> {path} ({len(short)} lines total)")
 
 
 def _load_sections(path):
@@ -1692,6 +1784,17 @@ def main():
     ap.add_argument('--moho-mask-alpha', type=float, default=0.5,
                     help='grey veil below the Moho to the bottom of the section (0-1, default 0.5)')
     ap.add_argument('--no-moho-mask', action='store_true', help='Moho line only, no grey veil')
+    ap.add_argument('--ginput-polyline', action='store_true',
+                    help='Like --ginput but pick CURVED multi-vertex lines on the same styled '
+                         'map: left-click many points per line, "n" starts the next line, Enter '
+                         'saves. Paths go to --save-polylines (or <save-sections>.polylines.npz); '
+                         'endpoints go to --save-sections.')
+    ap.add_argument('--save-polylines', default=None,
+                    help='--ginput-polyline: write picked curved paths to this npz (short/lon/lat); '
+                         'merges with/overwrites same-label lines in an existing file.')
+    ap.add_argument('--poly-labels', nargs='*', default=None,
+                    help='--ginput-polyline: names for lines in pick order (e.g. WEST AF); '
+                         'extra lines auto-named P1, P2, ...')
     ap.add_argument('--save-sections', default=None,
                     help='Save picked/used section list to this file')
     ap.add_argument('--load-sections', default=None,
@@ -1923,7 +2026,7 @@ def main():
 
     # --- Assemble the section list (ginput / load / sections / start-end) ---
     sections = []
-    if args.ginput:                       # --load-sections then only shows the current lines
+    if args.ginput or args.ginput_polyline:   # --load-sections then only shows the current lines
         ref = _load_sections(args.load_sections) if args.load_sections else None
         sta = None
         try:
@@ -1940,12 +2043,28 @@ def main():
                         for i in range(len(_pp['short']))}
             print(f"  picking map: {len(ref_poly)} curved reference polylines "
                   f"<- {os.path.basename(args.load_polylines)}")
-        sections = _ginput_sections(
-            d, ref_sections=ref, ref_polylines=ref_poly, stations=sta,
-            tect_npz=_resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
-            bnd_npz=_resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz))
-        if not sections:
-            sys.exit("No sections picked.")
+        if args.ginput_polyline:
+            sections, _picked = _ginput_sections(
+                d, ref_sections=ref, ref_polylines=ref_poly, stations=sta,
+                poly_mode=True, poly_labels=args.poly_labels,
+                tect_npz=_resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
+                bnd_npz=_resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz))
+            if not sections:
+                sys.exit("No sections picked.")
+            _poly_path = args.save_polylines or (
+                os.path.splitext(args.save_sections)[0] + '.polylines.npz'
+                if args.save_sections else None)
+            if _poly_path:
+                _save_polylines(_picked, _poly_path)
+            else:
+                print("  (no --save-polylines / --save-sections given; curved paths not saved)")
+        else:
+            sections = _ginput_sections(
+                d, ref_sections=ref, ref_polylines=ref_poly, stations=sta,
+                tect_npz=_resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
+                bnd_npz=_resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz))
+            if not sections:
+                sys.exit("No sections picked.")
     elif args.load_sections:
         sections = _load_sections(args.load_sections)
         print(f"Loaded {len(sections)} sections from {args.load_sections}")
