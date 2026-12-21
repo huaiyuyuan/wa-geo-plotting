@@ -369,6 +369,24 @@ def _nice_ticks(vmin, vmax, n=8):
     return ticks, dec
 
 
+def _ausmoho_grid(path, extent, dgrid=0.1):
+    """(LON2, LAT2, ZC) Moho depth over `extent` from AusMoho23 (full WA coverage),
+    reusing plot_xsection's reader (AR23 text -> RectBivariateSpline, or a .mat pick)."""
+    import plot_xsection as px
+    f = px._load_moho_interp(path)
+    lo0, lo1, la0, la1 = extent
+    glon = np.arange(lo0, lo1 + dgrid, dgrid)
+    glat = np.arange(la0, la1 + dgrid, dgrid)
+    LON2, LAT2 = np.meshgrid(glon, glat)
+    try:
+        ZC = np.asarray(f(glat, glon), float)           # RectBivariateSpline grids directly
+        if ZC.shape != (len(glat), len(glon)):
+            raise ValueError
+    except Exception:
+        ZC = np.array([[float(np.ravel(f(la, lo))[0]) for lo in glon] for la in glat])
+    return LON2, LAT2, ZC
+
+
 def _draw_field(ax, field, extent, tr):
     """Fill a scalar field over the map. A 'grid2d' field (LON,LAT,V 2-D) is drawn
     on its native grid like the MATLAB pcolor; otherwise node lon/lat/val are RBF-
@@ -479,7 +497,7 @@ def _add_scalebar(ax, length_km=200, loc='lower right', color='k', lw=3.2, fonts
 
 
 def _draw_sections(ax, sections, polylines, lkw, xyc, tick_km,
-                   line_colour='k', label_colour='red', lw=2.0):
+                   line_colour='k', label_colour='red', lw=2.0, labels=True):
     """Profile lines on the map: white halo + coloured line, start/end rings, distance
     ticks + labels every tick_km, and the section label at the start."""
     import matplotlib.patheffects as _pe
@@ -497,19 +515,21 @@ def _draw_sections(ax, sections, polylines, lkw, xyc, tick_km,
         for dkm in np.arange(0, dist[-1], tick_km):
             j = np.argmin(np.abs(dist - dkm))
             ax.plot(plon[j], plat[j], '|', color=line_colour, ms=7, mew=1.2, zorder=7, **lkw)
-            ax.annotate(f'{int(dkm)}', (plon[j], plat[j]), fontsize=5.5, xycoords=xyc,
-                        ha='center', va='bottom', zorder=8,
-                        xytext=(0, 3), textcoords='offset points',
-                        bbox=dict(fc='w', ec='none', alpha=0.6, pad=0.3))
-        ax.annotate(lab, (plon[0], plat[0]), fontsize=9, fontweight='bold', xycoords=xyc,
-                    color=label_colour, zorder=8, xytext=(5, 5), textcoords='offset points',
-                    path_effects=[_pe.withStroke(linewidth=1.6, foreground='white')])
+            if labels:
+                ax.annotate(f'{int(dkm)}', (plon[j], plat[j]), fontsize=5.5, xycoords=xyc,
+                            ha='center', va='bottom', zorder=8,
+                            xytext=(0, 3), textcoords='offset points',
+                            bbox=dict(fc='w', ec='none', alpha=0.6, pad=0.3))
+        if labels:
+            ax.annotate(lab, (plon[0], plat[0]), fontsize=9, fontweight='bold', xycoords=xyc,
+                        color=label_colour, zorder=8, xytext=(5, 5), textcoords='offset points',
+                        path_effects=[_pe.withStroke(linewidth=1.6, foreground='white')])
 
 
 def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None,
              litho_npz=None, tick_km=100, stations=None, style='map2022',
              extra_sections=None, extra_polylines=None, extra_colour='blue',
-             section_lw=2.0, extra_lw=2.0,
+             section_lw=2.0, extra_lw=2.0, section_labels=True,
              footprint=None, footprint_veil=0.5, tect_npz=None, bnd_npz=None,
              projection='albers', legend='upper left', labels='major',
              label_scale=1.4, polylines=None, overlays=None, geo=None,
@@ -718,10 +738,11 @@ def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None
         ax.add_collection(LineCollection(geo['bnd'].lines, colors='firebrick',
                                          linewidths=0.9, alpha=0.8, zorder=4, **lkw))
     _draw_sections(ax, sections, polylines, lkw, xyc, tick_km, line_colour='k',
-                   label_colour='red', lw=section_lw)
+                   label_colour='red', lw=section_lw, labels=section_labels)
     if extra_sections:          # e.g. L1/L2 overlaid in blue with the same distance ticks
         _draw_sections(ax, extra_sections, extra_polylines, lkw, xyc, tick_km,
-                       line_colour=extra_colour, label_colour=extra_colour, lw=extra_lw)
+                       line_colour=extra_colour, label_colour=extra_colour, lw=extra_lw,
+                       labels=section_labels)
 
     # Grey ocean mask + coastline on top (like the depth-slice panels)
     if _geo:
@@ -928,6 +949,11 @@ def main():
                     help="depth window for --vsavg/--xiavg: two bounds, each a number (km) or "
                          "'moho'. e.g. 0 5 | 5 20 | 20 moho | moho 60 | 30 30 (single slice). "
                          "Default 0 moho (whole crust).")
+    ap.add_argument('--moho-source', default='ausmoho', choices=['ausmoho', 'ccp'],
+                    help="Moho surface for --vsavg/--xiavg: ausmoho (AusMoho23, default, full "
+                         "WA coverage) or ccp (--moho-grid pick, array footprint only)")
+    ap.add_argument('--aus-moho', default='/workspace/Others.data/AusMoho2023/AR23-moho-hmp.txt',
+                    help='AusMoho23 grid for --moho-source ausmoho (AR23 text or a .mat)')
     ap.add_argument('--avg-top', type=float, default=None,
                     help='shorthand: average from this depth to the Moho (= --avg-window TOP moho)')
     ap.add_argument('--avg-field', default=None, help='override npz field name (default Vsv / Xi)')
@@ -972,6 +998,8 @@ def main():
     ap.add_argument('--style', dest='index_style', default='map2022',
                     help='map2022 | gswa | craton | plain')
     ap.add_argument('--tick', dest='index_tick', type=float, default=100)
+    ap.add_argument('--no-section-labels', dest='section_labels', action='store_false',
+                    help='draw section lines without the distance-tick numbers and name labels')
     ap.add_argument('--labels', dest='index_labels', default='major',
                     choices=['provinces', 'major', 'all', 'none'],
                     help="provinces = craton/orogen/basin names only (no sub-terranes); "
@@ -1257,19 +1285,31 @@ def main():
                      style=(args.field_style or 'contourf'))
         if args.hk_markers:                            # show the HK stations (incl. COPA) as markers
             sta = (hlon, hlat); args.stations_label = 'HK / COPA'
-    elif args.vsavg or args.xiavg:                  # depth-window-average Vsv / xi (needs the Moho .mat)
-        if not (args.moho_grid and os.path.isfile(args.moho_grid) and args.moho_grid.endswith('.mat')):
-            print("  --vsavg/--xiavg need --moho-grid = moho_ccp_refined.final.mat (for the Moho surface)")
+    elif args.vsavg or args.xiavg:                  # depth-window-average Vsv / xi
+        _p = lambda s: np.inf if str(s).lower().startswith('moho') else float(s)
+        if args.avg_window is not None:
+            win = (_p(args.avg_window[0]), _p(args.avg_window[1]))
+        elif args.avg_top is not None:
+            win = (args.avg_top, np.inf)
         else:
-            _p = lambda s: np.inf if str(s).lower().startswith('moho') else float(s)
-            if args.avg_window is not None:
-                win = (_p(args.avg_window[0]), _p(args.avg_window[1]))
-            elif args.avg_top is not None:
-                win = (args.avg_top, np.inf)
+            win = (0.0, np.inf)
+        tag, desc = _depth_desc(win[0], win[1])
+        LON2 = None
+        if args.moho_source == 'ccp':                # CCP pick (array footprint only)
+            if not (args.moho_grid and os.path.isfile(args.moho_grid) and args.moho_grid.endswith('.mat')):
+                print("  --moho-source ccp needs --moho-grid = moho_ccp_refined.final.mat")
             else:
-                win = (0.0, np.inf)
-            tag, desc = _depth_desc(win[0], win[1])
-            LON2, LAT2, ZC = _read_moho_mat(args.moho_grid, 'z_moho', apply_mask=not args.no_stn_mask)
+                LON2, LAT2, ZC = _read_moho_mat(args.moho_grid, 'z_moho', apply_mask=not args.no_stn_mask)
+                print(f"  Moho surface: CCP pick <- {os.path.basename(args.moho_grid)}")
+        else:                                        # AusMoho23 (default, full WA coverage)
+            if not os.path.isfile(args.aus_moho):
+                print(f"  --moho-source ausmoho: file not found: {args.aus_moho}")
+            else:
+                _ext = args.extent if args.extent else [112, 129, -36, -14]
+                LON2, LAT2, ZC = _ausmoho_grid(args.aus_moho, _ext, args.field_dgrid or 0.1)
+                print(f"  Moho surface: AusMoho23 <- {os.path.basename(args.aus_moho)} "
+                      f"({np.shape(ZC)[1]}x{np.shape(ZC)[0]} grid, {args.field_dgrid or 0.1} deg)")
+        if LON2 is not None:
             if args.vsavg:
                 V = _avg_model_window(args.vsavg, args.avg_field or 'Vsv', LON2, LAT2, ZC, win)
                 field = dict(grid2d=(LON2, LAT2, V), clim=clim, alpha=args.field_alpha,
@@ -1481,6 +1521,7 @@ def main():
              tick_km=args.index_tick, stations=sta, style=args.index_style,
              extra_sections=extra_sections, extra_polylines=extra_poly,
              extra_colour=args.extra_colour, section_lw=args.section_lw, extra_lw=args.extra_lw,
+             section_labels=args.section_labels,
              footprint=fp, footprint_veil=args.footprint_veil,
              tect_npz=px._resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
              bnd_npz=px._resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz),
