@@ -144,13 +144,17 @@ def main():
                 ax.plot(pm[:, 0], pm[:, 1], 'm--', lw=1.4, zorder=7, label='previous mask')
             except Exception as e:
                 print(f"  (prev-mask skipped: {e})")
-        if a.stations:                         # station markers
+        if a.stations:                         # station markers (white fill + black edge = pops on rainbow)
             try:
                 slon, slat = _load_stations(a.stations)
-                ax.scatter(slon, slat, s=18, marker='^', facecolor='none',
-                           edgecolor='k', linewidths=0.6, zorder=8, label='stations')
+                ax.scatter(slon, slat, s=24, marker='v', facecolor='white', edgecolor='k',
+                           linewidths=0.9, zorder=9, label=f'stations ({len(slon)})')
+                print(f"  stations: {len(slon)} from {os.path.basename(a.stations)}")
             except Exception as e:
                 print(f"  (stations skipped: {e})")
+        _h, _l = ax.get_legend_handles_labels()
+        if _h:
+            ax.legend(loc='upper right', fontsize=8, framealpha=0.85)
 
     fig, ax = plt.subplots(figsize=(10, 11))
     pm = ax.pcolormesh(GLON, GLAT, GVAL, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto', zorder=1)
