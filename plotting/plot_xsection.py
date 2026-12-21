@@ -1243,8 +1243,16 @@ def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
             finish()
 
     # ── multi-vertex (curved polyline) picking: same map, many clicks per line ──
-    def _plabel(i):
-        return _plab[i] if i < len(_plab) else f'P{i + 1}'
+    def _orient(verts):
+        lo0, la0 = verts[0]; lo1, la1 = verts[-1]
+        dy = abs(la1 - la0)
+        dx = abs(lo1 - lo0) * np.cos(np.radians(0.5 * (la0 + la1)))
+        return 'NS' if dy >= dx else 'EW'
+
+    def _plabel(i, verts=None):
+        if i < len(_plab):
+            return _plab[i]
+        return _orient(verts) if verts is not None else f'P{i + 1}'
 
     def title_poly():
         ax.set_title("Pick CURVED lines: L-click each vertex;  'n' = next line;  "
@@ -1278,10 +1286,10 @@ def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
         polys.append(list(cur))
         lo = [v[0] for v in cur]; la = [v[1] for v in cur]
         a = ax.plot(lo, la, '-', color='b', lw=2.4, zorder=9, transform=tr)
-        a.append(ax.text(lo[0], la[0], _plabel(i), fontsize=9, color='b', fontweight='bold',
+        a.append(ax.text(lo[0], la[0], _plabel(i, cur), fontsize=9, color='b', fontweight='bold',
                          zorder=10, transform=tr, bbox=dict(fc='w', ec='none', alpha=0.7, pad=0.5)))
         poly_arts.append(a)
-        print(f"  line {i + 1} ({_plabel(i)}): {len(cur)} vertices")
+        print(f"  line {i + 1} ({_plabel(i, cur)}): {len(cur)} vertices")
         for seg in arts:                                       # clear interim dots/segments
             for x in seg:
                 x.remove()
@@ -1315,11 +1323,22 @@ def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
         print("Picking cancelled - nothing saved.")
         return ([], []) if poly_mode else []
     if poly_mode:
-        out = []
+        used = {s[4] for s in (ref_sections or [])} | set(_plab)   # don't collide with loaded/given names
+        cnt, out = {'NS': 0, 'EW': 0}, []
         for i, verts in enumerate(polys):
             lon = np.array([v[0] for v in verts]); lat = np.array([v[1] for v in verts])
-            out.append((_plabel(i), lon, lat))
-            print(f"  {_plabel(i)}: {len(lon)} vertices, "
+            orient = _orient(verts)
+            if (orient == 'NS' and lat[0] > lat[-1]) or (orient == 'EW' and lon[0] > lon[-1]):
+                lon, lat = lon[::-1], lat[::-1]               # NS south->north, EW west->east
+            if i < len(_plab):
+                lab = _plab[i]
+            else:
+                cnt[orient] += 1; lab = f'{orient}{cnt[orient]}'
+                while lab in used:                           # continue past NS#/EW# already present
+                    cnt[orient] += 1; lab = f'{orient}{cnt[orient]}'
+            used.add(lab)
+            out.append((lab, lon, lat))
+            print(f"  {lab}: {len(lon)} vertices, "
                   f"({lat[0]:.2f},{lon[0]:.2f}) -> ({lat[-1]:.2f},{lon[-1]:.2f})")
         secs = [(lat[0], lon[0], lat[-1], lon[-1], lab) for lab, lon, lat in out]
         plt.switch_backend('Agg')
