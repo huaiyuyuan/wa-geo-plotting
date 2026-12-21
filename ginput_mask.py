@@ -43,9 +43,17 @@ else:
         _BK_ERRS.append(f"WebAgg: {str(_e).splitlines()[0]}")
 
 
+def _isfloat(x):
+    try:
+        float(x); return True
+    except ValueError:
+        return False
+
+
 def _load_stations(path):
-    """Return (lon, lat) from a station file: CSV with Latitude/Longitude headers, or plain
-    two-column text in either order (WA lon is positive ~110-132, lat negative)."""
+    """Return (lon, lat) from a station file: CSV with Latitude/Longitude headers, or whitespace
+    text with the two numeric columns in either order and an optional leading name column
+    (e.g. 'AI41 -28.1 115.1'). WA lon is positive ~110-132, lat negative."""
     with open(path) as f:
         head = f.readline()
     if ',' in head and ('atitude' in head.lower() or 'ongitude' in head.lower()):
@@ -54,11 +62,18 @@ def _load_stations(path):
         latc = next(nm[k] for k in nm if k.startswith('lat'))
         lonc = next(nm[k] for k in nm if k.startswith('lon'))
         return np.asarray(rows[lonc], float), np.asarray(rows[latc], float)
-    arr = np.loadtxt(path, comments='#')
-    c0, c1 = arr[:, 0], arr[:, 1]
-    if np.nanmedian(c1) > 0 and np.nanmedian(c0) < 0:   # lat first
-        return c1, c0
-    return c0, c1                                        # assume lon first
+    A, B = [], []
+    with open(path) as f:
+        for line in f:
+            if line.startswith('#') or not line.strip():
+                continue
+            nums = [float(x) for x in line.split() if _isfloat(x)]   # skip a name column
+            if len(nums) >= 2:
+                A.append(nums[0]); B.append(nums[1])
+    A, B = np.array(A), np.array(B)
+    if np.nanmedian(A) < 0 and np.nanmedian(B) > 0:     # A = lat, B = lon
+        return B, A
+    return A, B                                          # A = lon, B = lat
 
 
 def chaikin(P, iters=3):
