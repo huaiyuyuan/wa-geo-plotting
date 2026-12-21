@@ -595,6 +595,10 @@ def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None
             from wa_basemap import add_map2022_units, add_crustal_boundaries
             if field is not None:          # Moho/Vsv/Xi fill: no colour units, grey terrane outlines
                 _draw_field(ax, field, (ext_lo0, ext_lo1, ext_la0, ext_la1), tr)
+                if field.get('clip_outline') is not None:      # hand-drawn mask boundary
+                    _co = field['clip_outline']
+                    ax.plot(_co[:, 0], _co[:, 1], 'r-', lw=0.8, zorder=5,
+                            **({'transform': tr} if tr is not None else {}))
                 if field.get('tectonic_outline'):   # TDM2: transparent units, THICK BLACK unit lines
                     add_map2022_units(ax, tect_npz, transform=tr, clip_box=cb, zorder=4.0,
                                       fill=False, edgecolor='k', lw=1.1, verbose=False)
@@ -1001,6 +1005,9 @@ def main():
     ap.add_argument('--cut-poly', default=None, metavar='FILE',
                     help='lon/lat polyline (NW->SE) defining a NE cut boundary; keep only '
                          'stations (and colour) on its SW side. e.g. data/masks/wa_array_cut.txt')
+    ap.add_argument('--clip-poly', default=None, metavar='FILE',
+                    help='clip the field to a CLOSED lon/lat polygon (e.g. a ginput_mask.py '
+                         'mask_smoothed.txt); draws the boundary. Use instead of --cut-poly.')
     ap.add_argument('--station-cut-poly', default=None, metavar='FILE',
                     help='like --cut-poly but clips STATIONS ONLY (not the field): keep only '
                          'stations SW of this line. Use with --smnd-tdm2 to drop the Pilbara/NE '
@@ -1384,6 +1391,23 @@ def main():
             k = cut_path.contains_points(np.column_stack([field['lon'], field['lat']]))
             field['lon'], field['lat'], field['val'] = field['lon'][k], field['lat'][k], field['val'][k]
             print(f"  cut-poly: field points clipped to SW side -> {int(k.sum())}")
+
+    # ── clip-poly: clip ANY field to a CLOSED lon/lat polygon (e.g. a ginput_mask.py mask) ──
+    if args.clip_poly and field is not None:
+        import matplotlib.path as _mpath
+        _cxy = np.loadtxt(_repo_rel(args.clip_poly), comments='#', usecols=(0, 1))
+        _cpath = _mpath.Path(_cxy)
+        if 'grid2d' in field and field['grid2d'] is not None:
+            LON2f, LAT2f, Vf = field['grid2d']
+            inside = _cpath.contains_points(
+                np.column_stack([np.asarray(LON2f).ravel(), np.asarray(LAT2f).ravel()])).reshape(np.shape(Vf))
+            field['grid2d'] = (LON2f, LAT2f, np.where(inside, Vf, np.nan))
+            print(f"  clip-poly: {len(_cxy)} vertices -> {int(inside.sum())} cells kept")
+        elif 'lon' in field and 'val' in field:
+            k = _cpath.contains_points(np.column_stack([field['lon'], field['lat']]))
+            field['lon'], field['lat'], field['val'] = field['lon'][k], field['lat'][k], field['val'][k]
+            print(f"  clip-poly: {int(k.sum())} field points kept")
+        field['clip_outline'] = _cxy                       # plot_map draws this boundary
 
     geo = None
     if args.index_style != 'map2022':
