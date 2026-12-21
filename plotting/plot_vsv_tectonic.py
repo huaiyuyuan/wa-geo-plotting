@@ -68,6 +68,9 @@ def main():
                          '(e.g. 0.10 trims Spectral pale yellow-green centre)')
     ap.add_argument('--coast-buffer', dest='coast_buffer', type=float, default=0.0,
                     help='keep the field this many km offshore past the coast (e.g. 15); 0 = at the coast')
+    ap.add_argument('--clip-poly', dest='clip_poly', default=None,
+                    help='clip the plotted field to this lon/lat polygon (e.g. a ginput_mask.py '
+                         'mask_smoothed.txt); replaces the WA auto-clip and draws the boundary')
     ap.add_argument('--min-ndat', type=int, default=35)
     ap.add_argument('--max-dist', type=float, default=0.5)
     ap.add_argument('--out', default='vsv_tectonic.png')
@@ -108,6 +111,12 @@ def main():
     # locked convention: abs velocity Spectral (warm=slow); xi RdBu around 1.0
     cmapname = {'vpvs': 'viridis', 'xi': 'RdBu', 'vsv': 'Spectral',
                 'vsv_true': 'Spectral'}[args.field]
+
+    clip_xy = None
+    if args.clip_poly:
+        clip_xy = np.loadtxt(args.clip_poly, comments='#', usecols=(0, 1))
+        print(f"  clip-poly: {len(clip_xy)} vertices <- {os.path.basename(args.clip_poly)}")
+    _offshore = args.coast_buffer > 0 or clip_xy is not None   # show field over ocean
 
     wa = _mask_wa_points(Lon, Lat)
     Lon_wa, Lat_wa = Lon[wa], Lat[wa]
@@ -176,15 +185,18 @@ def main():
                                   all_lon=Lon_wa, all_lat=Lat_wa,
                                   ndat=ndat_wa, ndat_min=args.min_ndat,
                                   max_dist=args.max_dist,
-                                  wa_buffer_km=args.coast_buffer,
-                                  zorder=5.5 if args.coast_buffer > 0 else 2)
+                                  wa_buffer_km=args.coast_buffer, clip_xy=clip_xy,
+                                  zorder=5.5 if _offshore else 2)
         else:
             Ls, As, Vs = (Lon_sm, Lat_sm, v_sm) if fp is not None else (Lon_wa, Lat_wa, v_wa)
             im = _plot_scatter(ax, Ls, As, Vs, cmap, vmin, vmax, s=120)
 
+        if clip_xy is not None:                 # draw the hand-drawn mask boundary
+            _pk = dict(transform=tr) if _HAS_CARTOPY else {}
+            ax.plot(clip_xy[:, 0], clip_xy[:, 1], 'r-', lw=0.8, zorder=8, **_pk)
         # Ocean mask + coastline ON TOP of velocity (grey ocean hides offshore).
-        # With --coast-buffer, drop the ocean under the field (z=1) so the offshore strip shows.
-        _add_states_ocean(ax, ocean_z=1 if args.coast_buffer > 0 else 5)
+        # With --coast-buffer / --clip-poly, drop the ocean under the field (z=1) so it shows.
+        _add_states_ocean(ax, ocean_z=1 if _offshore else 5)
         # Tectonic OUTLINES on top (between velocity and ocean-edge)
         if args.overlay in ('outlines', 'both'):
             add_tectonic_outlines(ax, lw=0.4, alpha=0.65 if args.overlay == 'outlines' else 0.35,

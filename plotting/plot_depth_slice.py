@@ -72,6 +72,15 @@ def _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=0.0):
     GVAL[~inside.reshape(GLON.shape)] = np.nan
     return GVAL
 
+def _mask_grid_to_poly(GLON, GLAT, GVAL, clip_xy):
+    """NaN grid cells outside a user clip polygon (lon/lat vertices)."""
+    from matplotlib.path import Path as _Path
+    inside = _Path(np.asarray(clip_xy)).contains_points(
+        np.column_stack([GLON.ravel(), GLAT.ravel()]))
+    GVAL[~inside.reshape(GLON.shape)] = np.nan
+    return GVAL
+
+
 def _mask_grid_ndat(GLON, GLAT, GVAL, all_lon, all_lat, ndat, ndat_min):
     """NaN grid cells whose nearest WA node has ndat < ndat_min."""
     if ndat is None or ndat_min <= 0 or len(all_lon) != len(ndat):
@@ -201,7 +210,7 @@ def _interp_to_grid(lon, lat, val, npts=200,
 def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                  method='rbf', npts=200,
                  all_lon=None, all_lat=None, ndat=None, ndat_min=0,
-                 max_dist=0.5, edge_fade=0.0, wa_buffer_km=0.0, zorder=2):
+                 max_dist=0.5, edge_fade=0.0, wa_buffer_km=0.0, zorder=2, clip_xy=None):
     GLON, GLAT, GVAL = _interp_to_grid(lon, lat, val, npts, method=method)
     if edge_fade and edge_fade > 0:
         # Soft coverage edge: instead of a hard NaN cut at max_dist, fade alpha from 1
@@ -215,7 +224,8 @@ def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                                all_lon if all_lon is not None else lon,
                                all_lat if all_lat is not None else lat,
                                ndat, ndat_min)
-        GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km)
+        GVAL = (_mask_grid_to_poly(GLON, GLAT, GVAL, clip_xy) if clip_xy is not None
+                else _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km))
         from matplotlib.colors import Normalize
         norm = Normalize(vmin, vmax)
         rgba = cmap(norm(np.where(np.isfinite(GVAL), GVAL, vmin)))
@@ -234,7 +244,8 @@ def _plot_smooth(ax, lon, lat, val, cmap, vmin, vmax,
                            all_lon if all_lon is not None else lon,
                            all_lat if all_lat is not None else lat,
                            ndat, ndat_min)
-    GVAL = _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km)
+    GVAL = (_mask_grid_to_poly(GLON, GLAT, GVAL, clip_xy) if clip_xy is not None
+                else _mask_grid_to_wa(GLON, GLAT, GVAL, buffer_km=wa_buffer_km))
     kw = dict(cmap=cmap, vmin=vmin, vmax=vmax, zorder=zorder, shading='auto')
     if _HAS_CARTOPY:
         im = ax.pcolormesh(GLON, GLAT, GVAL, transform=ccrs.PlateCarree(), **kw)
