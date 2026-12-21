@@ -34,7 +34,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--fvs', required=True)
     ap.add_argument('--depths', nargs='+', type=float, default=[10,20,30,45],
-                    help='four depths (km); 45 not 40, which sits on the Moho artefact')
+                    help='depths (km); any number (grid auto-sizes). 45 not 40, which sits '
+                         'on the Moho artefact')
     ap.add_argument('--field', default='vsv', choices=['vsv','vsv_true','xi','vpvs'],
                     help="vsv = the Fvs 'Vsv' array (Viso in xi/ZT models); "
                          "vsv_true = Viso/sqrt((2+Xi^2)/3) (xi models only); xi; vpvs")
@@ -142,14 +143,20 @@ def main():
         refname = f"{D[args.ref_domain]['label']} mean at each depth"
         print(f"  dln reference: {refname} ({dom_nodes.sum()} nodes)")
     tr = ccrs.PlateCarree() if _HAS_CARTOPY else None
-    fig = plt.figure(figsize=(15, 15))
+    ndep = len(args.depths)                               # grid sized to however many depths
+    ncol = 1 if ndep == 1 else 2 if ndep <= 4 else 3 if ndep <= 12 else 4
+    nrow = int(np.ceil(ndep / ncol))
+    fig = plt.figure(figsize=(7.5 * ncol, 7.5 * nrow))
     fig.suptitle(f"{os.path.basename(args.fvs).replace('.npz','')} — "
                  + (f"dln{name} (%, vs {refname})" if args.mode == 'rel' else name),
                  fontsize=13, fontweight='bold')
-    rects = [[0.04,0.52,0.42,0.42],[0.52,0.52,0.42,0.42],
-             [0.04,0.04,0.42,0.42],[0.52,0.04,0.42,0.42]]
+    mx, top, bot, gx, gy = 0.04, 0.955, 0.03, 0.02, 0.035   # panel grid in figure coords
+    pw = (1.0 - 2 * mx - (ncol - 1) * gx) / ncol
+    ph = ((top - bot) - (nrow - 1) * gy) / nrow
+    rects = [[mx + c * (pw + gx), top - (r + 1) * ph - r * gy, pw, ph]
+             for r in range(nrow) for c in range(ncol)]
 
-    for rect, zt in zip(rects, args.depths[:4]):
+    for rect, zt in zip(rects, args.depths):
         ax = _make_ax(fig, rect)   # cartopy GeoAxes with WA extent
         v = _at_depth(data, z, zt)
         v_wa = v[wa]; v_sm = v_wa[sm]
