@@ -15,14 +15,32 @@ import os
 import sys
 import argparse
 import numpy as np
-import matplotlib.pyplot as plt
-from matplotlib.path import Path as MPath
 
 _ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_ROOT, 'plotting'))
 sys.path.insert(0, os.path.join(_ROOT, 'basemap'))
+# Import helpers FIRST: plot_depth_slice calls matplotlib.use('Agg') on import, which would
+# clobber the interactive backend ginput needs. Switch back afterwards, exactly as
+# plot_xsection --ginput does (WebAgg = in-browser fallback, needs no X server -> good for WSL).
 from plot_depth_slice import _at_depth, _interp_to_grid, _cmap, _load_wa
 import plot_depth_slice as pds
+import matplotlib.pyplot as plt
+from matplotlib.path import Path as MPath
+
+WEBAGG = False
+_BK_ERRS = []
+for _bk in ['TkAgg', 'QtAgg', 'Qt5Agg', 'GTK3Agg']:
+    try:
+        plt.switch_backend(_bk)
+        break
+    except Exception as _e:
+        _BK_ERRS.append(f"{_bk}: {str(_e).splitlines()[0]}")
+else:
+    try:
+        plt.switch_backend('WebAgg')
+        WEBAGG = True
+    except Exception as _e:
+        _BK_ERRS.append(f"WebAgg: {str(_e).splitlines()[0]}")
 
 
 def chaikin(P, iters=3):
@@ -54,9 +72,16 @@ def main():
     ap.add_argument('--out-png', default='mask_preview.png')
     a = ap.parse_args()
 
+    print(f"DISPLAY={os.environ.get('DISPLAY', '') or '(not set)'}")
     if plt.get_backend().lower() == 'agg':
-        sys.exit("matplotlib is using the non-interactive 'Agg' backend; run where a display is "
-                 "available (e.g. export MPLBACKEND=TkAgg) so ginput works.")
+        sys.exit("no interactive matplotlib backend:\n    " + "\n    ".join(_BK_ERRS) +
+                 "\n  Fix: run where a display reaches this shell, OR install a GUI toolkit "
+                 "(conda install -c conda-forge pyqt), OR install tornado for the in-browser "
+                 "picker (conda install tornado) — no X server needed.")
+    print(f"picker backend: {plt.get_backend()}")
+    if WEBAGG:
+        print("No window system — the map opens in a WEB BROWSER: open the URL printed below,\n"
+              "click inside the map to place vertices, press Enter when done.")
 
     d = np.load(a.model, allow_pickle=True)
     Lon, Lat, z = d['Lon'], d['Lat'], d['z']
