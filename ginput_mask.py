@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Interactively trace a plotting-mask boundary by clicking (ginput), smooth it, preview the
+depth slice clipped to the smoothed mask, and save the boundary as a lon/lat polygon
+(the --clip-poly format the maps already read).
+
+RUN ON A MACHINE WITH A DISPLAY (needs an interactive matplotlib backend, not Agg):
+    python3 ginput_mask.py $A/v4/Fvs.v4.iter.2.Z.npz --depth 15 --cmap $CMAPX
+  Left-click = add vertex, right-click = undo last, middle-click or Enter = finish.
+
+Output:
+  mask_smoothed.txt   smoothed boundary, 'lon lat' per line  -> use as --clip-poly FILE
+  mask_preview.png    the slice clipped to the smoothed mask
+"""
+import os
+import sys
+import argparse
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.path import Path as MPath
+
+_ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_ROOT, 'plotting'))
+sys.path.insert(0, os.path.join(_ROOT, 'basemap'))
+from plot_depth_slice import _at_depth, _interp_to_grid, _cmap, _load_wa
+import plot_depth_slice as pds
+
+
+def chaikin(P, iters=3):
+    """Corner-cutting smoothing of a CLOSED polygon (robust, scale-free)."""
+    P = np.asarray(P, float)
+    for _ in range(max(0, iters)):
+        Q = []
+        n = len(P)
+        for i in range(n):
+            p0, p1 = P[i], P[(i + 1) % n]
+            Q.append(0.75 * p0 + 0.25 * p1)
+            Q.append(0.25 * p0 + 0.75 * p1)
+        P = np.array(Q)
+    return P
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('model', help='Fvs npz, e.g. $A/v4/Fvs.v4.iter.2.Z.npz')
+    ap.add_argument('--field', default='Vsv')
+    ap.add_argument('--depth', type=float, default=15.0, help='backdrop depth (km) to trace against')
+    ap.add_argument('--cmap', default=os.environ.get('CMAPX', 'Spectral'),
+                    help='backdrop colormap (a cmapx.mat path, Spectral, ...)')
+    ap.add_argument('--ncolors', type=int, default=32)
+    ap.add_argument('--npts', type=int, default=200, help='interp grid resolution')
+    ap.add_argument('--iters', type=int, default=3, help='Chaikin smoothing passes (more = smoother)')
+    ap.add_argument('--vlim', nargs=2, type=float, default=None)
+    ap.add_argument('--out-poly', default='mask_smoothed.txt')
+    ap.add_argument('--out-png', default='mask_preview.png')
+    a = ap.parse_args()
+
+    if plt.get_backend().lower() == 'agg':
+        sys.exit("matplotlib is using the non-interactive 'Agg' backend; run where a display is "
+                 "available (e.g. export MPLBACKEND=TkAgg) so ginput works.")
+
+    d = np.load(a.model, allow_pickle=True)
+    Lon, Lat, z = d['Lon'], d['Lat'], d['z']
+    val = _at_depth(d[a.field], z, a.depth)
+    GLON, GLAT, GVAL = _interp_to_grid(Lon, Lat, val, a.npts, method='rbf')
+    cmap = _cmap(a.cmap, a.ncolors)
+    vmin, vmax = a.vlim if a.vlim else np.nanpercentile(val, [2, 98])
+    aspect = 1.0 / np.cos(np.deg2rad(np.nanmean(Lat)))
+
+    def draw_refs(ax):
+        _load_wa()
+        if pds._WA_POLY is not None:
+            geoms = pds._WA_POLY.geoms if hasattr(pds._WA_POLY, 'geoms') else [pds._WA_POLY]
+            for g in geoms:
+                xx, yy = g.exterior.xy
+                ax.plot(xx, yy, 'k', lw=0.7, zorder=5)
+        try:                                   # crustal boundaries for reference, if present
+            bnd = np.load(os.path.join(_ROOT, 'data', 'wa_crustal_boundaries.npz'), allow_pickle=True)
+            for ln in bnd['lines']:
+                ln = np.asarray(ln)
+                ax.plot(ln[:, 0], ln[:, 1], color='0.35', lw=0.4, zorder=5)
+        except Exception:
+            pass
+
+    fig, ax = plt.subplots(figsize=(10, 11))
+    pm = ax.pcolormesh(GLON, GLAT, GVAL, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto', zorder=1)
+    ax.scatter(Lon, Lat, s=3, c='k', alpha=0.25, zorder=4)
+    draw_refs(ax)
+    ax.set_aspect(aspect)
+    ax.set_xlabel('lon'); ax.set_ylabel('lat')
+    plt.colorbar(pm, ax=ax, label=f"{a.field} z={a.depth:g} km")
+    ax.set_title("Trace the mask boundary:  L-click add   R-click undo   middle/Enter finish")
+    plt.tight_layout(); plt.draw()
+
+    print("Left-click to add vertices, right-click to undo, middle-click or Enter to finish.")
+    clicks = plt.ginput(n=-1, timeout=0, mouse_add=1, mouse_pop=3, mouse_stop=2)
+    if len(clicks) < 4:
+        sys.exit("need at least 4 vertices")
+    pts = np.array(clicks)
+
+    sm = chaikin(pts, a.iters)
+    sm = np.vstack([sm, sm[0]])                # close the ring
+    np.savetxt(a.out_poly, sm, fmt='%.5f',
+               header='lon lat  (smoothed plotting mask; use as --clip-poly FILE)')
+    print(f"saved {len(sm)} smoothed vertices -> {a.out_poly}")
+
+    inside = MPath(sm).contains_points(np.column_stack([GLON.ravel(), GLAT.ravel()])).reshape(GLON.shape)
+    GC = GVAL.copy(); GC[~inside] = np.nan
+    ax.clear()
+    pm = ax.pcolormesh(GLON, GLAT, GC, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto', zorder=1)
+    ax.plot(pts[:, 0], pts[:, 1], 'r.', ms=5, zorder=6)             # your clicks
+    ax.plot(sm[:, 0], sm[:, 1], 'r-', lw=1.6, zorder=6)            # smoothed boundary
+    draw_refs(ax)
+    ax.set_aspect(aspect)
+    plt.colorbar(pm, ax=ax, label=f"{a.field} z={a.depth:g} km")
+    ax.set_title(f"{a.field} z={a.depth:g} km clipped to smoothed mask  ({a.out_poly})")
+    plt.tight_layout(); fig.savefig(a.out_png, dpi=130)
+    print(f"preview -> {a.out_png}")
+    plt.show()
+
+
+if __name__ == '__main__':
+    main()
