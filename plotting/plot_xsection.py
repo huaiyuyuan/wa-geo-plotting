@@ -1107,7 +1107,8 @@ def _name_by_orientation(sections):
     return named
 
 
-def _ginput_sections(d, ref_sections=None, stations=None, tect_npz=None, bnd_npz=None):
+def _ginput_sections(d, ref_sections=None, ref_polylines=None, stations=None,
+                     tect_npz=None, bnd_npz=None):
     """Pick sections on the profile-location map (Albers, 2022 tectonic-map colours,
     crustal boundaries, unit names, stations; ref_sections dashed for reference).
     Left click = start, left click = end (the great-circle line is drawn at once);
@@ -1174,6 +1175,10 @@ def _ginput_sections(d, ref_sections=None, stations=None, tect_npz=None, bnd_npz
         plat, plon, _ = _great_circle_path(la1, lo1, la2, lo2)
         ax.plot(plon, plat, '--', color='0.35', lw=1.2, zorder=6, transform=tr)
         ax.text(lo1, la1, lab, fontsize=7, color='0.35', zorder=6, transform=tr)
+    for lab, (plo, pla) in (ref_polylines or {}).items():      # curved picked paths (e.g. basin margin)
+        plo = np.asarray(plo, float); pla = np.asarray(pla, float)
+        ax.plot(plo, pla, '--', color='0.55', lw=1.4, zorder=6, transform=tr)
+        ax.text(plo[0], pla[0], lab, fontsize=7, color='0.55', zorder=6, transform=tr)
     ax.set_extent([Lon.min() - 0.5, Lon.max() + 0.5, Lat.min() - 0.5, Lat.max() + 0.5], crs=tr)
 
     pts, arts, done = [], [], {'ok': False}
@@ -1927,8 +1932,16 @@ def main():
                 sta = _load_stations(args.stations or config.STATIONS, config.STATION_COLS)
         except Exception:
             pass
+        ref_poly = None
+        if args.load_polylines and os.path.isfile(args.load_polylines):
+            _pp = np.load(args.load_polylines, allow_pickle=True)
+            ref_poly = {str(_pp['short'][i]): (np.asarray(_pp['lon'][i], float),
+                                               np.asarray(_pp['lat'][i], float))
+                        for i in range(len(_pp['short']))}
+            print(f"  picking map: {len(ref_poly)} curved reference polylines "
+                  f"<- {os.path.basename(args.load_polylines)}")
         sections = _ginput_sections(
-            d, ref_sections=ref, stations=sta,
+            d, ref_sections=ref, ref_polylines=ref_poly, stations=sta,
             tect_npz=_resolve_npz('TECTONICS_NPZ', 'wa_tectonics.npz', args.tect_npz),
             bnd_npz=_resolve_npz('BOUNDARIES_NPZ', 'wa_crustal_boundaries.npz', args.bnd_npz))
         if not sections:
