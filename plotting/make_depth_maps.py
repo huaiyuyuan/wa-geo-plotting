@@ -38,6 +38,10 @@ def main():
                     help='rel maps: dln vs this tectonic domain\'s mean (e.g. yilgarn); '
                          'files named <tag>.<param>.rel-<domain>.<fp|wa>.png')
     ap.add_argument('--modes', nargs='+', default=['abs', 'rel'], choices=['abs', 'rel'])
+    ap.add_argument('--fields', nargs='+', default=None,
+                    choices=['vsv', 'viso', 'xi', 'vpvs'],
+                    help='restrict to these output fields by display name (e.g. --fields xi to '
+                         'get xi only from a ZT model, no Viso); default all that vary')
     ap.add_argument('--no-footprint', action='store_true', help='full WA view, no focus')
     ap.add_argument('--overlay', default='boundaries',
                     choices=['boundaries', 'outlines', 'both', 'filled', 'none'])
@@ -63,6 +67,8 @@ def main():
             else [('vsv', 'vsv')]
         if varies(d, 'Vpvs'):
             params.append(('vpvs', 'vpvs'))
+        if a.fields:
+            params = [(f, n) for (f, n) in params if n in a.fields]
         skipped = [k for k in ('Xi', 'Vpvs') if k in d.files and not varies(d, k)]
         print(f"{tag}: {os.path.basename(path)} -> {', '.join(n for _, n in params)}"
               + (f"  (fixed, skipped: {', '.join(skipped)})" if skipped else ''))
