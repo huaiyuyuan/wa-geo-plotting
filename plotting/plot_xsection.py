@@ -1411,6 +1411,28 @@ def _save_polylines(polys, path):
     print(f"Saved {len(polys)} polyline(s) -> {path} ({len(short)} lines total)")
 
 
+def _save_sections_merge(sections, path):
+    """Like _save_sections but MERGE by label into an existing file (same label overwrites,
+    others kept), so picking lines across several runs accumulates."""
+    rows, order = {}, []
+    if os.path.isfile(path):
+        for s in _load_sections(path):
+            rows[s[4]] = s; order.append(s[4])
+        import shutil, time
+        shutil.copy2(path, f"{path}.bak.{time.strftime('%Y%m%d-%H%M%S')}")
+    for s in sections:
+        if s[4] not in rows:
+            order.append(s[4])
+        rows[s[4]] = s
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    with open(path, 'w') as f:
+        f.write("# lat1 lon1 lat2 lon2 label\n")
+        for lab in order:
+            la1, lo1, la2, lo2, l = rows[lab]
+            f.write(f"{la1:.4f} {lo1:.4f} {la2:.4f} {lo2:.4f} {l}\n")
+    print(f"Saved sections (merged): {path} ({len(order)} lines)")
+
+
 def _load_sections(path):
     secs = []
     with open(path) as f:
@@ -2058,6 +2080,9 @@ def main():
                 _save_polylines(_picked, _poly_path)
             else:
                 print("  (no --save-polylines / --save-sections given; curved paths not saved)")
+            if args.save_sections:
+                _save_sections_merge(sections, args.save_sections)   # accumulate across runs
+                args.save_sections = None                            # skip the overwrite below
         else:
             sections = _ginput_sections(
                 d, ref_sections=ref, ref_polylines=ref_poly, stations=sta,
