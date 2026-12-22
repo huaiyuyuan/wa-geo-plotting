@@ -130,11 +130,16 @@ _HK_COLS = {'h_old': 4, 'k_old': 5, 'h_new': 6, 'dh': 7, 'k_new': 8, 'dk': 9,
             'moho_ref': 10, 'k_ref': 11, 'vp': 12, 'vs': 13, 'nrf': 14}
 
 
-def _read_hk(path, field='k_new'):
+_HK_ST_COL = 15                     # status flag column: 1 measured, 2 suspicious, 3 reference
+
+
+def _read_hk(path, field='k_new', want_st=False):
     """lon, lat, value from an HK summary table (per-station H-K). '|' separators and
-    '%'/'#' comments handled; field = k_new (Vp/Vs), h_new, vp, vs, ..."""
+    '%'/'#' comments handled; field = k_new (Vp/Vs), h_new, vp, vs, ...
+    want_st also returns the per-station status column (1 measured / 2 suspicious /
+    3 reference; 1 where the column is absent)."""
     jc = _HK_COLS[field.lower()]
-    lon, lat, val = [], [], []
+    lon, lat, val, st = [], [], [], []
     for line in open(path):
         s = line.strip()
         if not s or s[0] in '%#':
@@ -146,8 +151,16 @@ def _read_hk(path, field='k_new'):
             la, lo, v = float(t[1]), float(t[2]), float(t[jc])
         except ValueError:
             continue
+        sv = 1
+        if len(t) > _HK_ST_COL:
+            try:
+                sv = int(float(t[_HK_ST_COL]))
+            except ValueError:
+                sv = 1
         if np.isfinite(la) and np.isfinite(lo) and np.isfinite(v):
-            lat.append(la); lon.append(lo); val.append(v)
+            lat.append(la); lon.append(lo); val.append(v); st.append(sv)
+    if want_st:
+        return np.array(lon), np.array(lat), np.array(val), np.array(st)
     return np.array(lon), np.array(lat), np.array(val)
 
 
@@ -972,6 +985,13 @@ def main():
     ap.add_argument('--hk', default=None, help='HK summary table (per-station); kriged Vp/Vs map')
     ap.add_argument('--hk-field', default='k_new',
                     help='HK column to map: k_new (Vp/Vs, default), h_new, vp, vs, k_ref')
+    ap.add_argument('--hk-status', action='store_true',
+                    help='read the station status column (st): krige the field from measured '
+                         'stations (st=1) only, and overlay suspicious (st=2) as crosses and '
+                         'reference (st=3) as open symbols')
+    ap.add_argument('--hk-max-km', type=float, default=None,
+                    help='blank the HK field beyond this many km from any (measured) station '
+                         '(km-accurate, e.g. 60); overrides --field-max-dist for --hk')
     ap.add_argument('--hk-interp', default='kriging', choices=['kriging', 'rbf', 'cubic', 'linear'],
                     help='interpolation for the scattered HK stations (default kriging)')
     ap.add_argument('--ccp-mask', default=None,
@@ -1236,12 +1256,28 @@ def main():
                          style=(args.field_style or 'contourf'),
                          tectonic_outline=True)           # transparent units, thick black lines
     elif args.hk:                                   # per-station H-K Vp/Vs, kriged
-        hlon, hlat, hval = _read_hk(args.hk, args.hk_field)
+        if args.hk_status:
+            hlon, hlat, hval, hst = _read_hk(args.hk, args.hk_field, want_st=True)
+        else:
+            hlon, hlat, hval = _read_hk(args.hk, args.hk_field); hst = None
         lbl = _HK_LABELS.get(args.hk_field.lower(), args.hk_field)
         if cut_path is not None:                              # drop stations NE of the cut line
             k = cut_path.contains_points(np.column_stack([hlon, hlat]))
             print(f"  cut-poly: HK stations {len(hlon)} -> {int(k.sum())} kept (SW of cut)")
             hlon, hlat, hval = hlon[k], hlat[k], hval[k]
+            if hst is not None:
+                hst = hst[k]
+        if hst is not None:                                   # field from measured (st=1) only;
+            m1, m2, m3 = hst == 1, hst == 2, hst == 3         # overlay st=2 crosses, st=3 open symbols
+            if m2.any():
+                overlays.append((hlon[m2], hlat[m2], 'k', 'x', 32,
+                                 'suspicious (st=2)', 'k', None))
+            if m3.any():
+                overlays.append((hlon[m3], hlat[m3], 'none', 'o', 34,
+                                 'reference (st=3)', 'k', None))
+            print(f"  HK status: {int(m1.sum())} measured, {int(m2.sum())} suspicious (x), "
+                  f"{int(m3.sum())} reference (open)")
+            hlon, hlat, hval = hlon[m1], hlat[m1], hval[m1]
         print(f"  HK: {len(hlon)} stations, {args.hk_field} {np.nanmin(hval):.3f}-{np.nanmax(hval):.3f}")
         if args.ccp_mask and os.path.isfile(args.ccp_mask):   # small area: krige onto CCP grid + stn_mask
             LON2, LAT2, MASK = _read_ccp_grid(args.ccp_mask)
@@ -1263,12 +1299,21 @@ def main():
                     V = np.where(m, V, np.nan)
             except Exception as e:
                 print(f"  (WA land mask unavailable: {e})")
-            mx = 1.5 if args.field_max_dist == 0.6 else args.field_max_dist   # blank big station gaps
             from scipy.spatial import cKDTree
-            d, _ = cKDTree(np.column_stack([hlon, hlat])).query(np.column_stack([LON2.ravel(), LAT2.ravel()]))
-            V[(d > mx).reshape(V.shape)] = np.nan
-            print(f"  HK kriged state-wide ({args.hk_interp}, dgrid {dg}, max_dist {mx}): "
-                  f"{int(np.isfinite(V).sum())} cells")
+            if args.hk_max_km:                                # km-accurate blank (local deg->km)
+                lat0 = float(np.nanmean(hlat))
+                kx = 111.320 * np.cos(np.radians(lat0)); ky = 110.574
+                d, _ = cKDTree(np.column_stack([hlon * kx, hlat * ky])).query(
+                    np.column_stack([LON2.ravel() * kx, LAT2.ravel() * ky]))
+                V[(d > args.hk_max_km).reshape(V.shape)] = np.nan
+                print(f"  HK kriged state-wide ({args.hk_interp}, dgrid {dg}, "
+                      f"blank >{args.hk_max_km:g} km): {int(np.isfinite(V).sum())} cells")
+            else:
+                mx = 1.5 if args.field_max_dist == 0.6 else args.field_max_dist   # blank big station gaps
+                d, _ = cKDTree(np.column_stack([hlon, hlat])).query(np.column_stack([LON2.ravel(), LAT2.ravel()]))
+                V[(d > mx).reshape(V.shape)] = np.nan
+                print(f"  HK kriged state-wide ({args.hk_interp}, dgrid {dg}, max_dist {mx}): "
+                      f"{int(np.isfinite(V).sum())} cells")
         V = _nan_smooth(V, 1.0)                        # light smoothing for a clean contourf
         # per-field colour: Vp/Vs -> rgb (red low -> green mid -> blue high), Moho depth -> parula_r
         _hf = args.hk_field.lower()
