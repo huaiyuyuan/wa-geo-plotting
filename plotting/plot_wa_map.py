@@ -720,8 +720,10 @@ def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None
     for ov in (overlays or []):         # extra station layers (e.g. phase 4, permanent)
         olon, olat, ocol, omark, osize = ov[0], ov[1], ov[2], ov[3], ov[4]
         oedge = ov[6] if len(ov) > 6 else 'w'
-        ax.scatter(olon, olat, marker=omark, s=osize, c=ocol, edgecolors=oedge,
-                   linewidths=0.4, zorder=5.6, **lkw)
+        _line = omark in ('x', '+') or ocol == 'none'      # crosses / open symbols are all outline
+        ax.scatter(olon, olat, marker=omark, s=osize, c=ocol,
+                   edgecolors=(None if omark in ('x', '+') else oedge),
+                   linewidths=(1.4 if _line else 0.4), zorder=(5.7 if _line else 5.6), **lkw)
         ocodes = ov[7] if len(ov) > 7 else None     # per-station code labels for this layer
         if ocodes is not None:
             import matplotlib.patheffects as _pe
@@ -846,7 +848,8 @@ def plot_map(sections, out_dir, d=None, extent=None, label='sections', moho=None
                              markersize=8, label=stations_label))
         for ov in (overlays or []):
             sh.append(Line2D([], [], marker=ov[3], color='none', markerfacecolor=ov[2],
-                             markeredgecolor=(ov[6] if len(ov) > 6 else 'w'),
+                             markeredgecolor=(ov[2] if ov[3] in ('x', '+') else
+                                              ov[6] if len(ov) > 6 else 'w'),
                              markersize=8, label=ov[5]))
         _DEP_LEGEND = {'gold': ('o', (1.00, 0.90, 0.00)), 'copper': ('^', (0.85, 0.0, 0.0)),
                        'lithium': ('h', (0.60, 0.20, 0.80)), 'nickel': ('h', (0.20, 0.70, 0.20))}
